@@ -1,0 +1,152 @@
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, GitFork, Scale, Star } from 'lucide-react';
+import {
+  formatCompactNumber,
+  formatRelativeDate,
+  getLanguageColor,
+} from '../utils/github';
+
+export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopyClone = async () => {
+    const command = `git clone ${repo.htmlUrl}.git`;
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard unavailable (e.g. non-secure context)
+    }
+  };
+
+  const rankClass =
+    rank === 1 ? 'rank-gold' : rank === 2 ? 'rank-silver' : rank === 3 ? 'rank-bronze' : '';
+
+  return (
+    <article className={`repo-card ${rank === 1 ? 'repo-card-top' : ''}`}>
+      <div className="repo-card-header">
+        <div className="repo-identity">
+          <span className={`rank-badge ${rankClass}`}>#{rank}</span>
+          {repo.owner.avatarUrl ? (
+            <img
+              className="owner-avatar"
+              src={repo.owner.avatarUrl}
+              alt={`${repo.owner.login} avatar`}
+              loading="lazy"
+            />
+          ) : null}
+          <a
+            className="repo-title"
+            href={repo.htmlUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span className="repo-owner">{repo.owner.login}/</span>
+            <span className="repo-name">{repo.name}</span>
+          </a>
+        </div>
+
+        <a
+          className="repo-star-pill"
+          href={`${repo.htmlUrl}/stargazers`}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`${repo.stars.toLocaleString()} stars`}
+        >
+          <Star size={14} className="star-icon" />
+          <span>{formatCompactNumber(repo.stars)}</span>
+        </a>
+      </div>
+
+      <p className="repo-description">
+        {repo.description || 'No description provided.'}
+      </p>
+
+      {repo.topics.length > 0 && (
+        <div className="repo-topics">
+          {repo.topics.slice(0, 4).map((topic) => (
+            <button
+              key={topic}
+              type="button"
+              className="topic-chip"
+              onClick={() => onTopicClick(topic)}
+              title={`Filter by topic: ${topic}`}
+            >
+              {topic}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="repo-footer">
+        <div className="repo-meta">
+          {repo.language && repo.language !== 'Unknown' && (
+            <button
+              type="button"
+              className="meta-button"
+              onClick={() => onLanguageClick(repo.language)}
+              title={`Filter by ${repo.language}`}
+            >
+              <span
+                className="lang-dot"
+                style={{ backgroundColor: getLanguageColor(repo.language) }}
+              />
+              <span>{repo.language}</span>
+            </button>
+          )}
+
+          <span className="meta-item" title={`${repo.forks.toLocaleString()} forks`}>
+            <GitFork size={13} />
+            <span>{formatCompactNumber(repo.forks)}</span>
+          </span>
+
+          {repo.license && (
+            <span className="meta-item">
+              <Scale size={13} />
+              <span>{repo.license}</span>
+            </span>
+          )}
+
+          <span className="meta-item meta-muted" title={`Created ${repo.createdAt}`}>
+            {formatRelativeDate(repo.createdAt)}
+          </span>
+        </div>
+
+        <div className="repo-actions">
+          <button
+            type="button"
+            className={`repo-action-btn clone-btn ${copied ? 'copied' : ''}`}
+            onClick={handleCopyClone}
+            title={`Copy: git clone ${repo.htmlUrl}.git`}
+            aria-label={`Copy git clone command for ${repo.fullName}`}
+          >
+            <span className="clone-icon-wrap" key={copied ? 'check' : 'copy'}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+            </span>
+            <span className="clone-label">{copied ? 'Copied!' : ''}</span>
+          </button>
+
+          <a
+            className="repo-action-btn"
+            href={repo.htmlUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open ${repo.fullName} on GitHub`}
+            title="Open on GitHub"
+          >
+            <ExternalLink size={14} />
+          </a>
+        </div>
+      </div>
+    </article>
+  );
+}

@@ -1,0 +1,738 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  ArrowUpRight,
+  Calendar,
+  Check,
+  Copy,
+  Flame,
+  GitFork,
+  Globe,
+  Moon,
+  Search,
+  Share2,
+  Sparkles,
+  Star,
+  Sun,
+  Trophy,
+  X,
+} from 'lucide-react';
+import { Pagination } from './components/Pagination';
+import { RepoCard } from './components/RepoCard';
+import { StarfieldBackground } from './components/StarfieldBackground';
+import {
+  TIMEFRAMES,
+  formatCompactNumber,
+  getLanguageColor,
+  searchGitHubLive,
+} from './utils/github';
+
+const TAB_ICONS = {
+  daily: Flame,
+  weekly: Calendar,
+  monthly: Sparkles,
+  allTime: Trophy,
+};
+
+const POPULAR_LANGUAGES = [
+  'TypeScript',
+  'Python',
+  'JavaScript',
+  'Rust',
+  'Go',
+  'C++',
+  'Java',
+  'Shell',
+];
+
+function getInitialParam(key, fallback) {
+  const params = new URLSearchParams(window.location.search);
+  return params.get(key) || fallback;
+}
+
+export default function App() {
+  const [snapshot, setSnapshot] = useState(null);
+  const [loadingSnapshot, setLoadingSnapshot] = useState(true);
+  const [snapshotError, setSnapshotError] = useState('');
+
+  const [timeframe, setTimeframe] = useState(() => {
+    const initial = getInitialParam('tab', 'daily');
+    return TIMEFRAMES.some((t) => t.id === initial) ? initial : 'daily';
+  });
+  const [language, setLanguage] = useState(() => getInitialParam('lang', 'All'));
+  const [query, setQuery] = useState(() => getInitialParam('q', ''));
+  const [sortBy, setSortBy] = useState('stars');
+  const [page, setPage] = useState(() => {
+    const parsed = Number.parseInt(getInitialParam('page', '1'), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  });
+  const [pageSize, setPageSize] = useState(12);
+  const [theme, setTheme] = useState(() => {
+    return localStorage.getItem('gh-pulse-theme') || 'dark';
+  });
+
+  const [liveResults, setLiveResults] = useState(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveError, setLiveError] = useState('');
+  const [shareCopied, setShareCopied] = useState(false);
+  const [spotlightCopied, setSpotlightCopied] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  const searchInputRef = useRef(null);
+  const resultsHeaderRef = useRef(null);
+  const shareTimerRef = useRef(null);
+  const spotlightTimerRef = useRef(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('gh-pulse-theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+      if (spotlightTimerRef.current) clearTimeout(spotlightTimerRef.current);
+    };
+  }, []);
+
+  // Keep URL query params synced for clean shareable filter links.
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (timeframe !== 'daily') params.set('tab', timeframe);
+    if (language !== 'All') params.set('lang', language);
+    if (query.trim()) params.set('q', query.trim());
+    if (page > 1) params.set('page', String(page));
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    window.history.replaceState(null, '', nextUrl);
+  }, [timeframe, language, query, page]);
+
+  // Keyboard shortcut "/" focuses search; Escape clears if focused.
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key === '/' && document.activeElement !== searchInputRef.current) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
+        setQuery('');
+        setPage(1);
+        searchInputRef.current?.blur();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Track scroll position for Back-to-Top button.
+  useEffect(() => {
+    function handleScroll() {
+      setShowScrollTop(window.scrollY > 420);
+    }
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  // Load daily static snapshot.
+  useEffect(() => {
+    let active = true;
+    async function loadSnapshot() {
+      try {
+        setLoadingSnapshot(true);
+        const res = await fetch('./data/repos.json');
+        if (!res.ok) throw new Error(`Snapshot missing (${res.status})`);
+        const data = await res.json();
+        if (active) {
+          setSnapshot(data);
+          setSnapshotError('');
+        }
+      } catch (err) {
+        if (active) {
+          setSnapshotError(err.message || 'Could not load repository snapshot.');
+        }
+      } finally {
+        if (active) setLoadingSnapshot(false);
+      }
+    }
+    loadSnapshot();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTimeframeChange = (nextTimeframe) => {
+    setTimeframe(nextTimeframe);
+    setPage(1);
+    setLiveResults(null);
+    setLiveError('');
+  };
+
+  const handleLanguageChange = (nextLanguage) => {
+    setLanguage(nextLanguage);
+    setPage(1);
+    setLiveResults(null);
+    setLiveError('');
+  };
+
+  const handleTopicClick = (topic) => {
+    setQuery(topic);
+    setPage(1);
+    setLiveResults(null);
+    setLiveError('');
+  };
+
+  const handlePageChange = (nextPage) => {
+    setPage(nextPage);
+    resultsHeaderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handlePageSizeChange = (nextSize) => {
+    setPageSize(nextSize);
+    setPage(1);
+  };
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setShareCopied(true);
+      if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
+      shareTimerRef.current = setTimeout(() => setShareCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const handleCopySpotlightClone = async (htmlUrl) => {
+    try {
+      await navigator.clipboard.writeText(`git clone ${htmlUrl}.git`);
+      setSpotlightCopied(true);
+      if (spotlightTimerRef.current) clearTimeout(spotlightTimerRef.current);
+      spotlightTimerRef.current = setTimeout(() => setSpotlightCopied(false), 1600);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const baseRepos = useMemo(() => {
+    return snapshot?.repos?.[timeframe] ?? [];
+  }, [snapshot, timeframe]);
+
+  const totalIndexedCount = useMemo(() => {
+    if (!snapshot?.repos) return 0;
+    return Object.values(snapshot.repos).reduce((sum, list) => sum + list.length, 0);
+  }, [snapshot]);
+
+  const availableLanguages = useMemo(() => {
+    const counts = new Map();
+    for (const repo of baseRepos) {
+      if (repo.language && repo.language !== 'Unknown') {
+        counts.set(repo.language, (counts.get(repo.language) ?? 0) + 1);
+      }
+    }
+    for (const lang of POPULAR_LANGUAGES) {
+      if (!counts.has(lang)) counts.set(lang, 0);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [baseRepos]);
+
+  const topTrendingTopics = useMemo(() => {
+    const counts = new Map();
+    for (const repo of baseRepos) {
+      for (const topic of repo.topics) {
+        counts.set(topic, (counts.get(topic) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 7)
+      .map(([name]) => name);
+  }, [baseRepos]);
+
+  const filteredRepos = useMemo(() => {
+    const source = liveResults ?? baseRepos;
+    const needle = query.trim().toLowerCase();
+
+    const filtered = source.filter((repo) => {
+      if (!liveResults && language !== 'All' && repo.language !== language) {
+        return false;
+      }
+      if (!needle) return true;
+      return (
+        repo.fullName.toLowerCase().includes(needle) ||
+        repo.description.toLowerCase().includes(needle) ||
+        repo.language.toLowerCase().includes(needle) ||
+        repo.topics.some((t) => t.toLowerCase().includes(needle))
+      );
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'forks') return b.forks - a.forks;
+      if (sortBy === 'updated') {
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }
+      return b.stars - a.stars;
+    });
+  }, [baseRepos, liveResults, language, query, sortBy]);
+
+  async function handleLiveSearch(e) {
+    if (e) e.preventDefault();
+    try {
+      setLiveLoading(true);
+      setLiveError('');
+      const items = await searchGitHubLive({ timeframe, language, query });
+      setLiveResults(items);
+      setPage(1);
+    } catch (err) {
+      setLiveError(err.message || 'Live search failed.');
+    } finally {
+      setLiveLoading(false);
+    }
+  }
+
+  const activeWindow = TIMEFRAMES.find((t) => t.id === timeframe) ?? TIMEFRAMES[0];
+  const updatedLabel = snapshot?.generatedAt
+    ? new Date(snapshot.generatedAt).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : 'Loading';
+
+  const spotlightRepo = baseRepos[0] ?? null;
+  const topLanguage = availableLanguages[0]?.count > 0 ? availableLanguages[0] : null;
+  const totalPages = Math.max(1, Math.ceil(filteredRepos.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const startIndex = (currentPage - 1) * pageSize;
+  const paginatedRepos = filteredRepos.slice(startIndex, startIndex + pageSize);
+
+  return (
+    <>
+      <StarfieldBackground theme={theme} />
+      <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <a href="./" className="brand">
+            <div className="brand-mark">
+              <Flame size={20} />
+            </div>
+            <div>
+              <span className="brand-title">GitHub Pulse</span>
+              <span className="brand-sub">Daily Open-Source Radar</span>
+            </div>
+          </a>
+
+          <div className="topbar-actions">
+            <span className="snapshot-badge" title={snapshot?.generatedAt || ''}>
+              <span className="pulse-dot" />
+              Updated {updatedLabel}
+            </span>
+
+            <button
+              type="button"
+              className={`share-btn ${shareCopied ? 'copied' : ''}`}
+              onClick={handleCopyShareLink}
+              title="Copy shareable link with current filters"
+            >
+              {shareCopied ? <Check size={15} /> : <Share2 size={15} />}
+              <span>{shareCopied ? 'Copied link' : 'Share'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="icon-button theme-toggle-btn"
+              onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+              aria-label="Toggle color theme"
+              title="Toggle dark/light mode"
+            >
+              <span className="theme-icon-wrap" key={theme}>
+                {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="main-content">
+        <section className="hero-section">
+          <div className="hero-copy">
+            <div className="hero-kicker">
+              <Sparkles size={13} />
+              <span>Daily Snapshot · Zero Sign-Up · Open Source</span>
+            </div>
+            <h1>
+              Track the <span className="hero-gradient">fastest-rising</span> repos on
+              GitHub.
+            </h1>
+            <p className="hero-lead">
+              Browse daily, weekly, monthly, and all-time top-starred repositories—filtered
+              by language, topic, or live across all of GitHub.
+            </p>
+
+            <div className="hero-stats">
+              <div className="stat-card">
+                <span className="stat-value">
+                  {totalIndexedCount > 0 ? totalIndexedCount : '400'}
+                </span>
+                <span className="stat-label">Repos indexed daily</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-value">
+                  {spotlightRepo ? formatCompactNumber(spotlightRepo.stars) : '—'}
+                </span>
+                <span className="stat-label">#1 in {activeWindow.label}</span>
+              </div>
+              <div className="stat-card">
+                <span className="stat-value">
+                  {topLanguage ? topLanguage.name : '—'}
+                </span>
+                <span className="stat-label">
+                  Top language {topLanguage ? `(${topLanguage.count})` : ''}
+                </span>
+              </div>
+            </div>
+
+            {topTrendingTopics.length > 0 && (
+              <div className="hero-topics">
+                <span className="hero-topics-label">Hot topics:</span>
+                {topTrendingTopics.map((topic) => (
+                  <button
+                    key={topic}
+                    type="button"
+                    className={`hero-topic-pill ${query === topic ? 'active' : ''}`}
+                    onClick={() =>
+                      handleTopicClick(query === topic ? '' : topic)
+                    }
+                  >
+                    #{topic}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {spotlightRepo && (
+            <aside className="spotlight-card" aria-label="Top ranked repository">
+              <div className="spotlight-top">
+                <span className="spotlight-badge">
+                  <Trophy size={13} />
+                  #1 {activeWindow.label}
+                </span>
+                <span className="spotlight-stars">
+                  <Star size={14} className="star-icon" />
+                  {formatCompactNumber(spotlightRepo.stars)}
+                </span>
+              </div>
+
+              <div className="spotlight-owner-row">
+                {spotlightRepo.owner.avatarUrl ? (
+                  <img
+                    className="spotlight-avatar"
+                    src={spotlightRepo.owner.avatarUrl}
+                    alt={`${spotlightRepo.owner.login} avatar`}
+                  />
+                ) : null}
+                <a
+                  className="spotlight-title"
+                  href={spotlightRepo.htmlUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span className="repo-owner">{spotlightRepo.owner.login}/</span>
+                  <span>{spotlightRepo.name}</span>
+                </a>
+              </div>
+
+              <p className="spotlight-desc">
+                {spotlightRepo.description || 'No description provided.'}
+              </p>
+
+              <div className="spotlight-meta">
+                {spotlightRepo.language && spotlightRepo.language !== 'Unknown' && (
+                  <span className="meta-item">
+                    <span
+                      className="lang-dot"
+                      style={{
+                        backgroundColor: getLanguageColor(spotlightRepo.language),
+                      }}
+                    />
+                    {spotlightRepo.language}
+                  </span>
+                )}
+                <span className="meta-item">
+                  <GitFork size={13} />
+                  {formatCompactNumber(spotlightRepo.forks)} forks
+                </span>
+              </div>
+
+              <div className="spotlight-actions">
+                <a
+                  className="spotlight-primary-btn"
+                  href={spotlightRepo.htmlUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span>Explore Repo</span>
+                  <ArrowUpRight size={15} />
+                </a>
+                <button
+                  type="button"
+                  className={`spotlight-secondary-btn ${spotlightCopied ? 'copied' : ''}`}
+                  onClick={() => handleCopySpotlightClone(spotlightRepo.htmlUrl)}
+                >
+                  <span className="clone-icon-wrap" key={spotlightCopied ? 'check' : 'copy'}>
+                    {spotlightCopied ? <Check size={14} /> : <Copy size={14} />}
+                  </span>
+                  <span>{spotlightCopied ? 'Copied!' : 'Clone'}</span>
+                </button>
+              </div>
+            </aside>
+          )}
+        </section>
+
+        <section className="controls-panel">
+          <nav className="tabs" aria-label="Timeframe">
+            {TIMEFRAMES.map((tab) => {
+              const Icon = TAB_ICONS[tab.id];
+              const isActive = timeframe === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`tab-button ${isActive ? 'active' : ''}`}
+                  onClick={() => handleTimeframeChange(tab.id)}
+                >
+                  <Icon size={15} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <form className="search-row" onSubmit={handleLiveSearch}>
+            <div className="search-box">
+              <Search size={16} className="search-icon" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPage(1);
+                  if (liveResults) setLiveResults(null);
+                }}
+                placeholder="Search repos, topics, or descriptions... (press /)"
+                aria-label="Search repositories"
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="clear-btn"
+                  onClick={() => {
+                    setQuery('');
+                    setPage(1);
+                    setLiveResults(null);
+                  }}
+                  aria-label="Clear search"
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+
+            <select
+              className="select-control"
+              value={language}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              aria-label="Filter by programming language"
+            >
+              <option value="All">All Languages</option>
+              {availableLanguages.map(({ name, count }) => (
+                <option key={name} value={name}>
+                  {name} {count > 0 ? `(${count})` : ''}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="select-control"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Sort repositories"
+            >
+              <option value="stars">Sort: Stars</option>
+              <option value="forks">Sort: Forks</option>
+              <option value="updated">Sort: Recently pushed</option>
+            </select>
+
+            <button
+              type="submit"
+              className="live-search-btn"
+              disabled={liveLoading}
+              title="Query GitHub Search API directly for full coverage"
+            >
+              <Globe size={15} className={liveLoading ? 'spin-icon' : ''} />
+              <span>{liveLoading ? 'Searching...' : 'Search GitHub Live'}</span>
+            </button>
+          </form>
+
+          <div className="language-pills" aria-label="Quick language filters">
+            <button
+              type="button"
+              className={`lang-pill ${language === 'All' ? 'active' : ''}`}
+              onClick={() => handleLanguageChange('All')}
+            >
+              All
+            </button>
+            {availableLanguages.slice(0, 10).map(({ name }) => (
+              <button
+                key={name}
+                type="button"
+                className={`lang-pill ${language === name ? 'active' : ''}`}
+                onClick={() => handleLanguageChange(name === language ? 'All' : name)}
+              >
+                <span
+                  className="lang-dot"
+                  style={{ backgroundColor: getLanguageColor(name) }}
+                />
+                <span>{name}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="results-header" ref={resultsHeaderRef}>
+          <div>
+            <h2>{activeWindow.label}</h2>
+            <p className="results-subtitle">
+              {liveResults ? (
+                <>
+                  Showing <strong>{filteredRepos.length}</strong> live GitHub results
+                  {language !== 'All' ? ` in ${language}` : ''}
+                  {query ? ` matching "${query}"` : ''} ·{' '}
+                  <button
+                    type="button"
+                    className="link-reset"
+                    onClick={() => {
+                      setLiveResults(null);
+                      setPage(1);
+                    }}
+                  >
+                    Back to daily snapshot
+                  </button>
+                </>
+              ) : (
+                <>
+                  {activeWindow.subtitle} · <strong>{filteredRepos.length}</strong>{' '}
+                  {filteredRepos.length === 1 ? 'repository' : 'repositories'}
+                </>
+              )}
+            </p>
+          </div>
+          {(query || language !== 'All') && (
+            <button
+              type="button"
+              className="reset-filters-btn"
+              onClick={() => {
+                setQuery('');
+                handleLanguageChange('All');
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </section>
+
+        {snapshotError && !liveResults && (
+          <div className="status-banner error">
+            <span>{snapshotError}</span>
+            <button type="button" className="live-search-btn" onClick={handleLiveSearch}>
+              Load Live from GitHub
+            </button>
+          </div>
+        )}
+
+        {liveError && (
+          <div className="status-banner error">
+            <span>{liveError}</span>
+          </div>
+        )}
+
+        {loadingSnapshot && !snapshot ? (
+          <div className="repo-grid">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="repo-card skeleton" />
+            ))}
+          </div>
+        ) : filteredRepos.length === 0 ? (
+          <div className="empty-state">
+            <p>
+              No repositories matched <strong>{query || language}</strong> in the cached{' '}
+              {activeWindow.label.toLowerCase()} list.
+            </p>
+            <button
+              type="button"
+              className="live-search-btn"
+              onClick={handleLiveSearch}
+              disabled={liveLoading}
+            >
+              <Globe size={15} className={liveLoading ? 'spin-icon' : ''} />
+              <span>
+                {liveLoading ? 'Searching GitHub...' : 'Search all of GitHub instead'}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div
+              className="repo-grid"
+              key={`${timeframe}-${language}-${currentPage}-${sortBy}-${liveResults ? 'live' : 'snap'}`}
+            >
+              {paginatedRepos.map((repo, index) => (
+                <RepoCard
+                  key={repo.id}
+                  repo={repo}
+                  rank={startIndex + index + 1}
+                  onTopicClick={handleTopicClick}
+                  onLanguageClick={handleLanguageChange}
+                />
+              ))}
+            </div>
+
+            <Pagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              totalItems={filteredRepos.length}
+              pageSize={pageSize}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
+            />
+          </>
+        )}
+      </main>
+
+      {showScrollTop && (
+        <button
+          type="button"
+          className="scroll-top-btn"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Back to top"
+          title="Back to top"
+        >
+          <ArrowUp size={18} />
+        </button>
+      )}
+
+      <footer className="footer">
+        <p>
+          GitHub Pulse · Built with React &amp; Vite · Auto-refreshed daily via GitHub
+          Actions
+        </p>
+      </footer>
+      </div>
+    </>
+  );
+}
