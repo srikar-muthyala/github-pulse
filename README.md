@@ -1,5 +1,7 @@
 # GitHub Pulse
 
+**Live Demo:** [github-pulse.muthyala-srikar20.workers.dev](https://github-pulse.muthyala-srikar20.workers.dev/)
+
 A free React + Vite web app that showcases **Trending Today**, **This Week**, **This Month**, and **All-Time Top Starred** GitHub repositories with instant language filters, topic filtering, dark/light themes, and live GitHub Search API fallback.
 
 ## How It Stays 100% Free

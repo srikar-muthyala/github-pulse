@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUTPUT_PATH = resolve(__dirname, '../public/data/repos.json');
+const SITEMAP_PATH = resolve(__dirname, '../public/sitemap.xml');
+const SITE_URL = 'https://github-pulse.muthyala-srikar20.workers.dev/';
 
 /** Format a Date N days ago as YYYY-MM-DD (UTC). */
 function daysAgoISO(days) {
@@ -93,6 +95,20 @@ async function main() {
   await mkdir(dirname(OUTPUT_PATH), { recursive: true });
   await writeFile(OUTPUT_PATH, JSON.stringify(payload, null, 2), 'utf8');
   console.log(`Wrote snapshot to ${OUTPUT_PATH}`);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>${SITE_URL}</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>
+`;
+  await writeFile(SITEMAP_PATH, sitemapXml, 'utf8');
+  console.log(`Updated sitemap at ${SITEMAP_PATH}`);
 }
 
 main().catch((err) => {
