@@ -5,6 +5,46 @@ export const TIMEFRAMES = [
   { id: 'allTime', label: 'All-Time', subtitle: 'Most starred repositories across GitHub' },
 ];
 
+export const PLATFORMS = [
+  { id: 'All', label: 'All Platforms', query: '' },
+  { id: 'Windows', label: 'Windows', query: 'windows' },
+  { id: 'Android', label: 'Android', query: 'android' },
+  { id: 'macOS', label: 'macOS', query: 'macos' },
+  { id: 'Linux', label: 'Linux', query: 'linux' },
+];
+
+const PLATFORM_RULES = {
+  Windows: {
+    languages: new Set(['PowerShell', 'Batchfile', 'AutoHotkey']),
+    pattern:
+      /\b(windows|win11|win10|win32|winui|wpf|winget|powershell|autohotkey|scoop|chocolatey|wsl2?|nsis)\b/i,
+  },
+  Android: {
+    languages: new Set([]),
+    pattern:
+      /\b(android|apk|jetpack|magisk|adb|termux|lineageos|lsposed|shizuku|aosp|kotlin-android)\b/i,
+  },
+  macOS: {
+    languages: new Set([]),
+    pattern:
+      /\b(macos|osx|darwin|homebrew|swiftui|appkit|xcode|apple-silicon|raycast)\b/i,
+  },
+  Linux: {
+    languages: new Set([]),
+    pattern:
+      /\b(linux|ubuntu|debian|archlinux|nixos|wayland|hyprland|systemd|flatpak|appimage)\b/i,
+  },
+};
+
+export function matchesPlatform(repo, platform) {
+  if (!platform || platform === 'All') return true;
+  const rule = PLATFORM_RULES[platform];
+  if (!rule) return true;
+  if (rule.languages.has(repo.language)) return true;
+  const haystack = `${repo.fullName} ${repo.description} ${repo.topics.join(' ')}`;
+  return rule.pattern.test(haystack);
+}
+
 export const LANGUAGE_COLORS = {
   TypeScript: '#3178c6',
   JavaScript: '#f1e05a',
@@ -90,10 +130,14 @@ function normalizeRepo(item) {
  * Live search fallback against GitHub's public Search API.
  * Results are cached in sessionStorage to avoid redundant requests.
  */
-export async function searchGitHubLive({ timeframe, language, query }) {
+export async function searchGitHubLive({ timeframe, language, platform = 'All', query = '' }) {
   const parts = [];
   if (query.trim()) {
     parts.push(query.trim());
+  }
+  const platformMeta = PLATFORMS.find((p) => p.id === platform);
+  if (platformMeta?.query) {
+    parts.push(platformMeta.query);
   }
   if (language && language !== 'All') {
     parts.push(`language:"${language}"`);
@@ -104,7 +148,7 @@ export async function searchGitHubLive({ timeframe, language, query }) {
     parts.push(`created:>=${daysAgoISO(7)}`);
   } else if (timeframe === 'monthly') {
     parts.push(`created:>=${daysAgoISO(30)}`);
-  } else if (!query.trim()) {
+  } else if (!query.trim() && !platformMeta?.query) {
     parts.push('stars:>5000');
   }
 

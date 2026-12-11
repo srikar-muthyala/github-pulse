@@ -8,12 +8,17 @@ import {
   Flame,
   GitFork,
   Globe,
+  Laptop,
+  Layers,
+  Monitor,
   Moon,
   Search,
   Share2,
+  Smartphone,
   Sparkles,
   Star,
   Sun,
+  Terminal,
   Trophy,
   X,
 } from 'lucide-react';
@@ -21,9 +26,11 @@ import { Pagination } from './components/Pagination';
 import { RepoCard } from './components/RepoCard';
 import { StarfieldBackground } from './components/StarfieldBackground';
 import {
+  PLATFORMS,
   TIMEFRAMES,
   formatCompactNumber,
   getLanguageColor,
+  matchesPlatform,
   searchGitHubLive,
 } from './utils/github';
 
@@ -32,6 +39,14 @@ const TAB_ICONS = {
   weekly: Calendar,
   monthly: Sparkles,
   allTime: Trophy,
+};
+
+const PLATFORM_ICONS = {
+  All: Layers,
+  Windows: Monitor,
+  Android: Smartphone,
+  macOS: Laptop,
+  Linux: Terminal,
 };
 
 const POPULAR_LANGUAGES = [
@@ -59,6 +74,10 @@ export default function App() {
     const initial = getInitialParam('tab', 'daily');
     return TIMEFRAMES.some((t) => t.id === initial) ? initial : 'daily';
   });
+  const [platform, setPlatform] = useState(() => {
+    const initial = getInitialParam('platform', 'All');
+    return PLATFORMS.some((p) => p.id === initial) ? initial : 'All';
+  });
   const [language, setLanguage] = useState(() => getInitialParam('lang', 'All'));
   const [query, setQuery] = useState(() => getInitialParam('q', ''));
   const [sortBy, setSortBy] = useState('stars');
@@ -82,6 +101,7 @@ export default function App() {
   const resultsHeaderRef = useRef(null);
   const shareTimerRef = useRef(null);
   const spotlightTimerRef = useRef(null);
+  const liveReqIdRef = useRef(0);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -99,13 +119,14 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams();
     if (timeframe !== 'daily') params.set('tab', timeframe);
+    if (platform !== 'All') params.set('platform', platform);
     if (language !== 'All') params.set('lang', language);
     if (query.trim()) params.set('q', query.trim());
     if (page > 1) params.set('page', String(page));
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, '', nextUrl);
-  }, [timeframe, language, query, page]);
+  }, [timeframe, platform, language, query, page]);
 
   // Keyboard shortcut "/" focuses search; Escape clears if focused.
   useEffect(() => {
@@ -159,11 +180,63 @@ export default function App() {
     };
   }, []);
 
+  const maybeEnrichPlatform = async (nextTimeframe, nextPlatform, nextLanguage, nextQuery) => {
+    const reqId = ++liveReqIdRef.current;
+    if (nextPlatform === 'All') {
+      setLiveLoading(false);
+      return;
+    }
+
+    const list = snapshot?.repos?.[nextTimeframe] ?? [];
+    const needle = nextQuery.trim().toLowerCase();
+    const cachedMatches = list.filter((repo) => {
+      if (!matchesPlatform(repo, nextPlatform)) return false;
+      if (nextLanguage !== 'All' && repo.language !== nextLanguage) return false;
+      if (!needle) return true;
+      return (
+        repo.fullName.toLowerCase().includes(needle) ||
+        repo.description.toLowerCase().includes(needle) ||
+        repo.language.toLowerCase().includes(needle) ||
+        repo.topics.some((t) => t.toLowerCase().includes(needle))
+      );
+    });
+
+    if (cachedMatches.length >= 10) return;
+
+    try {
+      setLiveLoading(true);
+      const items = await searchGitHubLive({
+        timeframe: nextTimeframe,
+        language: nextLanguage,
+        platform: nextPlatform,
+        query: nextQuery,
+      });
+      if (liveReqIdRef.current === reqId) {
+        setLiveResults(items);
+      }
+    } catch {
+      // Keep cached matches if GitHub live search is rate-limited
+    } finally {
+      if (liveReqIdRef.current === reqId) {
+        setLiveLoading(false);
+      }
+    }
+  };
+
   const handleTimeframeChange = (nextTimeframe) => {
     setTimeframe(nextTimeframe);
     setPage(1);
     setLiveResults(null);
     setLiveError('');
+    maybeEnrichPlatform(nextTimeframe, platform, language, query);
+  };
+
+  const handlePlatformChange = (nextPlatform) => {
+    setPlatform(nextPlatform);
+    setPage(1);
+    setLiveResults(null);
+    setLiveError('');
+    maybeEnrichPlatform(timeframe, nextPlatform, language, query);
   };
 
   const handleLanguageChange = (nextLanguage) => {
@@ -171,6 +244,7 @@ export default function App() {
     setPage(1);
     setLiveResults(null);
     setLiveError('');
+    maybeEnrichPlatform(timeframe, platform, nextLanguage, query);
   };
 
   const handleTopicClick = (topic) => {
@@ -249,11 +323,25 @@ export default function App() {
       .map(([name]) => name);
   }, [baseRepos]);
 
+  const platformCounts = useMemo(() => {
+    const map = {};
+    for (const p of PLATFORMS) {
+      map[p.id] =
+        p.id === 'All'
+          ? baseRepos.length
+          : baseRepos.filter((repo) => matchesPlatform(repo, p.id)).length;
+    }
+    return map;
+  }, [baseRepos]);
+
   const filteredRepos = useMemo(() => {
     const source = liveResults ?? baseRepos;
     const needle = query.trim().toLowerCase();
 
     const filtered = source.filter((repo) => {
+      if (!liveResults && platform !== 'All' && !matchesPlatform(repo, platform)) {
+        return false;
+      }
       if (!liveResults && language !== 'All' && repo.language !== language) {
         return false;
       }
@@ -273,20 +361,27 @@ export default function App() {
       }
       return b.stars - a.stars;
     });
-  }, [baseRepos, liveResults, language, query, sortBy]);
+  }, [baseRepos, liveResults, platform, language, query, sortBy]);
 
   async function handleLiveSearch(e) {
     if (e) e.preventDefault();
+    const reqId = ++liveReqIdRef.current;
     try {
       setLiveLoading(true);
       setLiveError('');
-      const items = await searchGitHubLive({ timeframe, language, query });
-      setLiveResults(items);
-      setPage(1);
+      const items = await searchGitHubLive({ timeframe, language, platform, query });
+      if (liveReqIdRef.current === reqId) {
+        setLiveResults(items);
+        setPage(1);
+      }
     } catch (err) {
-      setLiveError(err.message || 'Live search failed.');
+      if (liveReqIdRef.current === reqId) {
+        setLiveError(err.message || 'Live search failed.');
+      }
     } finally {
-      setLiveLoading(false);
+      if (liveReqIdRef.current === reqId) {
+        setLiveLoading(false);
+      }
     }
   }
 
@@ -579,6 +674,30 @@ export default function App() {
             </button>
           </form>
 
+          <div className="platform-pills" aria-label="Filter by platform">
+            <span className="filter-group-label">Platform:</span>
+            {PLATFORMS.map((p) => {
+              const Icon = PLATFORM_ICONS[p.id];
+              const isActive = platform === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`platform-pill ${isActive ? 'active' : ''}`}
+                  onClick={() =>
+                    handlePlatformChange(p.id === platform && p.id !== 'All' ? 'All' : p.id)
+                  }
+                >
+                  <Icon size={14} />
+                  <span>{p.label}</span>
+                  {p.id !== 'All' && platformCounts[p.id] > 0 && (
+                    <span className="pill-count">{platformCounts[p.id]}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="language-pills" aria-label="Quick language filters">
             <button
               type="button"
@@ -611,6 +730,7 @@ export default function App() {
               {liveResults ? (
                 <>
                   Showing <strong>{filteredRepos.length}</strong> live GitHub results
+                  {platform !== 'All' ? ` for ${platform}` : ''}
                   {language !== 'All' ? ` in ${language}` : ''}
                   {query ? ` matching "${query}"` : ''} ·{' '}
                   <button
@@ -626,18 +746,21 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  {activeWindow.subtitle} · <strong>{filteredRepos.length}</strong>{' '}
+                  {activeWindow.subtitle}
+                  {platform !== 'All' ? ` · ${platform}` : ''} ·{' '}
+                  <strong>{filteredRepos.length}</strong>{' '}
                   {filteredRepos.length === 1 ? 'repository' : 'repositories'}
                 </>
               )}
             </p>
           </div>
-          {(query || language !== 'All') && (
+          {(query || language !== 'All' || platform !== 'All') && (
             <button
               type="button"
               className="reset-filters-btn"
               onClick={() => {
                 setQuery('');
+                setPlatform('All');
                 handleLanguageChange('All');
               }}
             >
@@ -670,8 +793,13 @@ export default function App() {
         ) : filteredRepos.length === 0 ? (
           <div className="empty-state">
             <p>
-              No repositories matched <strong>{query || language}</strong> in the cached{' '}
-              {activeWindow.label.toLowerCase()} list.
+              No repositories matched{' '}
+              <strong>
+                {[platform !== 'All' ? platform : '', language !== 'All' ? language : '', query]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </strong>{' '}
+              in the cached {activeWindow.label.toLowerCase()} list.
             </p>
             <button
               type="button"
@@ -689,7 +817,7 @@ export default function App() {
           <>
             <div
               className="repo-grid"
-              key={`${timeframe}-${language}-${currentPage}-${sortBy}-${liveResults ? 'live' : 'snap'}`}
+              key={`${timeframe}-${platform}-${language}-${currentPage}-${sortBy}-${liveResults ? 'live' : 'snap'}`}
             >
               {paginatedRepos.map((repo, index) => (
                 <RepoCard
