@@ -50,7 +50,7 @@ export function RepoCard({
     hoverTimerRef.current = setTimeout(() => {
       setHovering(false);
       onExpand(repo);
-    }, 2200);
+    }, 1000);
   };
 
   const handleCopyClone = async (e) => {
