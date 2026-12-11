@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -17,8 +17,26 @@ import {
   getLanguageColor,
 } from '../utils/github';
 
+function getInvertedTransform(cardEl, originRect) {
+  if (!cardEl || !originRect) {
+    return 'translate3d(0, 16px, 0) scale(0.92)';
+  }
+  const target = cardEl.getBoundingClientRect();
+  if (!target.width || !target.height) {
+    return 'translate3d(0, 16px, 0) scale(0.92)';
+  }
+  const dx =
+    originRect.left + originRect.width / 2 - (target.left + target.width / 2);
+  const dy =
+    originRect.top + originRect.height / 2 - (target.top + target.height / 2);
+  const sx = Math.max(0.28, Math.min(1, originRect.width / target.width));
+  const sy = Math.max(0.18, Math.min(1, originRect.height / target.height));
+  return `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+}
+
 export function RepoDetailModal({
   repo,
+  originRect,
   onClose,
   onTopicClick,
   onLanguageClick,
@@ -29,7 +47,76 @@ export function RepoDetailModal({
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
   const [copied, setCopied] = useState(false);
 
+  const backdropRef = useRef(null);
+  const cardRef = useRef(null);
+  const originRectRef = useRef(originRect);
+  const closingRef = useRef(false);
+  const closeTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    const backdrop = backdropRef.current;
+    if (!card || !backdrop) return;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) return;
+
+    const startTransform = getInvertedTransform(card, originRectRef.current);
+    backdrop.style.transition = 'none';
+    backdrop.style.opacity = '0';
+    card.style.transition = 'none';
+    card.style.transform = startTransform;
+    card.style.opacity = '0.75';
+
+    // Force layout before playing forward animation
+    void card.offsetWidth;
+
+    const rafId = window.requestAnimationFrame(() => {
+      backdrop.style.transition = 'opacity 0.28s ease';
+      backdrop.style.opacity = '1';
+      card.style.transition =
+        'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s ease';
+      card.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
+      card.style.opacity = '1';
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const handleRequestClose = useCallback(
+    (afterClose) => {
+      if (closingRef.current) return;
+      closingRef.current = true;
+
+      const finish = () => {
+        if (afterClose) afterClose();
+        onClose();
+      };
+
+      const card = cardRef.current;
+      const backdrop = backdropRef.current;
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (!card || !backdrop || reducedMotion) {
+        finish();
+        return;
+      }
+
+      const endTransform = getInvertedTransform(card, originRectRef.current);
+      backdrop.style.transition = 'opacity 0.26s ease';
+      backdrop.style.opacity = '0';
+      card.style.transition =
+        'transform 0.32s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.24s ease';
+      card.style.transform = endTransform;
+      card.style.opacity = '0';
+
+      closeTimerRef.current = setTimeout(finish, 320);
+    },
+    [onClose],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -65,16 +152,17 @@ export function RepoDetailModal({
     document.body.style.overflow = 'hidden';
 
     const handleKey = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') handleRequestClose();
     };
     window.addEventListener('keydown', handleKey);
 
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKey);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
-  }, [onClose]);
+  }, [handleRequestClose]);
 
   const handleCopyClone = async () => {
     try {
@@ -92,13 +180,15 @@ export function RepoDetailModal({
 
   return (
     <div
+      ref={backdropRef}
       className="expanded-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={`${repo.fullName} repository details`}
-      onClick={onClose}
+      onClick={() => handleRequestClose()}
     >
       <div
+        ref={cardRef}
         className="expanded-card"
         onClick={(e) => e.stopPropagation()}
       >
@@ -134,10 +224,9 @@ export function RepoDetailModal({
                   <button
                     type="button"
                     className="meta-button"
-                    onClick={() => {
-                      onLanguageClick(repo.language);
-                      onClose();
-                    }}
+                    onClick={() =>
+                      handleRequestClose(() => onLanguageClick(repo.language))
+                    }
                   >
                     <span
                       className="lang-dot"
@@ -182,7 +271,7 @@ export function RepoDetailModal({
             <button
               type="button"
               className="icon-button"
-              onClick={onClose}
+              onClick={() => handleRequestClose()}
               aria-label="Close expanded view"
               title="Close (Esc)"
             >
@@ -217,10 +306,7 @@ export function RepoDetailModal({
                       key={topic}
                       type="button"
                       className="topic-chip"
-                      onClick={() => {
-                        onTopicClick(topic);
-                        onClose();
-                      }}
+                      onClick={() => handleRequestClose(() => onTopicClick(topic))}
                     >
                       #{topic}
                     </button>

@@ -98,9 +98,10 @@ export default function App() {
   const [shareCopied, setShareCopied] = useState(false);
   const [spotlightCopied, setSpotlightCopied] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
-  const [expandedRepo, setExpandedRepo] = useState(null);
+  const [expandedState, setExpandedState] = useState(null);
 
   const searchInputRef = useRef(null);
+  const spotlightRef = useRef(null);
   const resultsHeaderRef = useRef(null);
   const shareTimerRef = useRef(null);
   const spotlightTimerRef = useRef(null);
@@ -510,7 +511,11 @@ export default function App() {
           </div>
 
           {spotlightRepo && (
-            <aside className="spotlight-card" aria-label="Top ranked repository">
+            <aside
+              ref={spotlightRef}
+              className="spotlight-card"
+              aria-label="Top ranked repository"
+            >
               <div className="spotlight-top">
                 <span className="spotlight-badge">
                   <Trophy size={13} />
@@ -576,7 +581,15 @@ export default function App() {
                 <button
                   type="button"
                   className="spotlight-secondary-btn"
-                  onClick={() => setExpandedRepo(spotlightRepo)}
+                  onClick={() => {
+                    const rect = spotlightRef.current?.getBoundingClientRect();
+                    setExpandedState({
+                      repo: spotlightRepo,
+                      originRect: rect
+                        ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+                        : null,
+                    });
+                  }}
                   title="Expand repo details & README"
                 >
                   <Maximize2 size={14} />
@@ -838,7 +851,7 @@ export default function App() {
                   rank={startIndex + index + 1}
                   onTopicClick={handleTopicClick}
                   onLanguageClick={handleLanguageChange}
-                  onExpand={setExpandedRepo}
+                  onExpand={(repo, originRect) => setExpandedState({ repo, originRect })}
                 />
               ))}
             </div>
@@ -855,10 +868,12 @@ export default function App() {
         )}
       </main>
 
-      {expandedRepo && (
+      {expandedState && (
         <RepoDetailModal
-          repo={expandedRepo}
-          onClose={() => setExpandedRepo(null)}
+          key={expandedState.repo.id}
+          repo={expandedState.repo}
+          originRect={expandedState.originRect}
+          onClose={() => setExpandedState(null)}
           onTopicClick={handleTopicClick}
           onLanguageClick={handleLanguageChange}
         />

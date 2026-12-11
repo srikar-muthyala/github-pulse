@@ -23,6 +23,7 @@ export function RepoCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [hovering, setHovering] = useState(false);
+  const cardRef = useRef(null);
   const timerRef = useRef(null);
   const hoverTimerRef = useRef(null);
 
@@ -41,6 +42,15 @@ export function RepoCard({
     }
   };
 
+  const triggerExpand = () => {
+    if (!onExpand) return;
+    const rect = cardRef.current?.getBoundingClientRect();
+    const originRect = rect
+      ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      : null;
+    onExpand(repo, originRect);
+  };
+
   const handleMouseEnter = () => {
     if (!onExpand) return;
     // Only auto-expand on pointer devices (hover-capable screens)
@@ -49,7 +59,7 @@ export function RepoCard({
     setHovering(true);
     hoverTimerRef.current = setTimeout(() => {
       setHovering(false);
-      onExpand(repo);
+      triggerExpand();
     }, 1000);
   };
 
@@ -72,6 +82,7 @@ export function RepoCard({
 
   return (
     <article
+      ref={cardRef}
       className={`repo-card ${rank === 1 ? 'repo-card-top' : ''} ${hovering ? 'repo-card-hovering' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={cancelHover}
@@ -179,7 +190,7 @@ export function RepoCard({
             className="repo-action-btn"
             onClick={() => {
               cancelHover();
-              onExpand?.(repo);
+              triggerExpand();
             }}
             title="Expand repo details & README"
             aria-label={`Expand details for ${repo.fullName}`}
