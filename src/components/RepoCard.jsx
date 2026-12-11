@@ -22,6 +22,7 @@ export function RepoCard({
   onExpand,
 }) {
   const [copied, setCopied] = useState(false);
+  const [hovering, setHovering] = useState(false);
   const timerRef = useRef(null);
   const hoverTimerRef = useRef(null);
 
@@ -33,6 +34,7 @@ export function RepoCard({
   }, []);
 
   const cancelHover = () => {
+    setHovering(false);
     if (hoverTimerRef.current) {
       clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
@@ -44,9 +46,11 @@ export function RepoCard({
     // Only auto-expand on pointer devices (hover-capable screens)
     if (window.matchMedia('(hover: none)').matches) return;
     cancelHover();
+    setHovering(true);
     hoverTimerRef.current = setTimeout(() => {
+      setHovering(false);
       onExpand(repo);
-    }, 360);
+    }, 2200);
   };
 
   const handleCopyClone = async (e) => {
@@ -68,10 +72,11 @@ export function RepoCard({
 
   return (
     <article
-      className={`repo-card ${rank === 1 ? 'repo-card-top' : ''}`}
+      className={`repo-card ${rank === 1 ? 'repo-card-top' : ''} ${hovering ? 'repo-card-hovering' : ''}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={cancelHover}
     >
+      {hovering && <span className="hover-expand-bar" aria-hidden="true" />}
       <div className="repo-card-header">
         <div className="repo-identity">
           <span className={`rank-badge ${rankClass}`}>#{rank}</span>

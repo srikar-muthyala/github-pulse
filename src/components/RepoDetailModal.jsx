@@ -29,13 +29,10 @@ export function RepoDetailModal({
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  const enteredCardRef = useRef(false);
-  const leaveTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    enteredCardRef.current = false;
 
     async function load() {
       try {
@@ -75,7 +72,6 @@ export function RepoDetailModal({
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKey);
-      if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, [onClose]);
@@ -89,21 +85,6 @@ export function RepoDetailModal({
     } catch {
       // Clipboard unavailable
     }
-  };
-
-  const handleCardMouseEnter = () => {
-    enteredCardRef.current = true;
-    if (leaveTimerRef.current) {
-      clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
-    }
-  };
-
-  const handleCardMouseLeave = () => {
-    if (!enteredCardRef.current) return;
-    leaveTimerRef.current = setTimeout(() => {
-      onClose();
-    }, 260);
   };
 
   const videos = details?.videos ?? [];
@@ -120,8 +101,6 @@ export function RepoDetailModal({
       <div
         className="expanded-card"
         onClick={(e) => e.stopPropagation()}
-        onMouseEnter={handleCardMouseEnter}
-        onMouseLeave={handleCardMouseLeave}
       >
         <header className="expanded-header">
           <div className="expanded-title-group">
