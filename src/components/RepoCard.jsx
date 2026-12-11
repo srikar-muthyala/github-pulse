@@ -1,22 +1,57 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, GitFork, Scale, Star } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  GitFork,
+  Maximize2,
+  Scale,
+  Star,
+} from 'lucide-react';
 import {
   formatCompactNumber,
   formatRelativeDate,
   getLanguageColor,
 } from '../utils/github';
 
-export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
+export function RepoCard({
+  repo,
+  rank,
+  onTopicClick,
+  onLanguageClick,
+  onExpand,
+}) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
+  const hoverTimerRef = useRef(null);
 
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     };
   }, []);
 
-  const handleCopyClone = async () => {
+  const cancelHover = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
+  const handleMouseEnter = () => {
+    if (!onExpand) return;
+    // Only auto-expand on pointer devices (hover-capable screens)
+    if (window.matchMedia('(hover: none)').matches) return;
+    cancelHover();
+    hoverTimerRef.current = setTimeout(() => {
+      onExpand(repo);
+    }, 360);
+  };
+
+  const handleCopyClone = async (e) => {
+    e.stopPropagation();
+    cancelHover();
     const command = `git clone ${repo.htmlUrl}.git`;
     try {
       await navigator.clipboard.writeText(command);
@@ -32,7 +67,11 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
     rank === 1 ? 'rank-gold' : rank === 2 ? 'rank-silver' : rank === 3 ? 'rank-bronze' : '';
 
   return (
-    <article className={`repo-card ${rank === 1 ? 'repo-card-top' : ''}`}>
+    <article
+      className={`repo-card ${rank === 1 ? 'repo-card-top' : ''}`}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={cancelHover}
+    >
       <div className="repo-card-header">
         <div className="repo-identity">
           <span className={`rank-badge ${rankClass}`}>#{rank}</span>
@@ -49,6 +88,7 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
             href={repo.htmlUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={cancelHover}
           >
             <span className="repo-owner">{repo.owner.login}/</span>
             <span className="repo-name">{repo.name}</span>
@@ -61,6 +101,7 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
           target="_blank"
           rel="noopener noreferrer"
           title={`${repo.stars.toLocaleString()} stars`}
+          onClick={cancelHover}
         >
           <Star size={14} className="star-icon" />
           <span>{formatCompactNumber(repo.stars)}</span>
@@ -78,7 +119,10 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
               key={topic}
               type="button"
               className="topic-chip"
-              onClick={() => onTopicClick(topic)}
+              onClick={() => {
+                cancelHover();
+                onTopicClick(topic);
+              }}
               title={`Filter by topic: ${topic}`}
             >
               {topic}
@@ -93,7 +137,10 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
             <button
               type="button"
               className="meta-button"
-              onClick={() => onLanguageClick(repo.language)}
+              onClick={() => {
+                cancelHover();
+                onLanguageClick(repo.language);
+              }}
               title={`Filter by ${repo.language}`}
             >
               <span
@@ -124,6 +171,19 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
         <div className="repo-actions">
           <button
             type="button"
+            className="repo-action-btn"
+            onClick={() => {
+              cancelHover();
+              onExpand?.(repo);
+            }}
+            title="Expand repo details & README"
+            aria-label={`Expand details for ${repo.fullName}`}
+          >
+            <Maximize2 size={14} />
+          </button>
+
+          <button
+            type="button"
             className={`repo-action-btn clone-btn ${copied ? 'copied' : ''}`}
             onClick={handleCopyClone}
             title={`Copy: git clone ${repo.htmlUrl}.git`}
@@ -142,6 +202,7 @@ export function RepoCard({ repo, rank, onTopicClick, onLanguageClick }) {
             rel="noopener noreferrer"
             aria-label={`Open ${repo.fullName} on GitHub`}
             title="Open on GitHub"
+            onClick={cancelHover}
           >
             <ExternalLink size={14} />
           </a>

@@ -10,6 +10,7 @@ import {
   Globe,
   Laptop,
   Layers,
+  Maximize2,
   Monitor,
   Moon,
   Search,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Pagination } from './components/Pagination';
 import { RepoCard } from './components/RepoCard';
+import { RepoDetailModal } from './components/RepoDetailModal';
 import { StarfieldBackground } from './components/StarfieldBackground';
 import {
   PLATFORMS,
@@ -96,6 +98,7 @@ export default function App() {
   const [shareCopied, setShareCopied] = useState(false);
   const [spotlightCopied, setSpotlightCopied] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [expandedRepo, setExpandedRepo] = useState(null);
 
   const searchInputRef = useRef(null);
   const resultsHeaderRef = useRef(null);
@@ -572,6 +575,15 @@ export default function App() {
                 </a>
                 <button
                   type="button"
+                  className="spotlight-secondary-btn"
+                  onClick={() => setExpandedRepo(spotlightRepo)}
+                  title="Expand repo details & README"
+                >
+                  <Maximize2 size={14} />
+                  <span>Details</span>
+                </button>
+                <button
+                  type="button"
                   className={`spotlight-secondary-btn ${spotlightCopied ? 'copied' : ''}`}
                   onClick={() => handleCopySpotlightClone(spotlightRepo.htmlUrl)}
                 >
@@ -826,6 +838,7 @@ export default function App() {
                   rank={startIndex + index + 1}
                   onTopicClick={handleTopicClick}
                   onLanguageClick={handleLanguageChange}
+                  onExpand={setExpandedRepo}
                 />
               ))}
             </div>
@@ -841,6 +854,15 @@ export default function App() {
           </>
         )}
       </main>
+
+      {expandedRepo && (
+        <RepoDetailModal
+          repo={expandedRepo}
+          onClose={() => setExpandedRepo(null)}
+          onTopicClick={handleTopicClick}
+          onLanguageClick={handleLanguageChange}
+        />
+      )}
 
       {showScrollTop && (
         <button
