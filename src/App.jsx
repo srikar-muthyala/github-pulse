@@ -3,26 +3,31 @@ import {
   ArrowUp,
   ArrowUpRight,
   Bookmark,
+  Bot,
   Calendar,
   Check,
+  Compass,
   Copy,
   FileJson,
   FileText,
   Flame,
   GitFork,
   Globe,
+  HeartHandshake,
   Laptop,
   Layers,
   Maximize2,
   Monitor,
   Moon,
   Search,
+  Server,
   Share2,
   Smartphone,
   Sparkles,
   Star,
   Sun,
   Terminal,
+  TerminalSquare,
   Trash2,
   Trophy,
   X,
@@ -32,6 +37,7 @@ import { RepoCard } from './components/RepoCard';
 import { RepoDetailModal } from './components/RepoDetailModal';
 import { StarfieldBackground } from './components/StarfieldBackground';
 import {
+  LENSES,
   PLATFORMS,
   TIMEFRAMES,
   exportSavedAsJson,
@@ -40,6 +46,7 @@ import {
   getLanguageColor,
   getStarsPerDay,
   loadSavedRepos,
+  matchesLens,
   matchesPlatform,
   persistSavedRepos,
   searchGitHubLive,
@@ -58,6 +65,14 @@ const PLATFORM_ICONS = {
   Android: Smartphone,
   macOS: Laptop,
   Linux: Terminal,
+};
+
+const LENS_ICONS = {
+  All: Compass,
+  AI: Bot,
+  SelfHosted: Server,
+  CLI: TerminalSquare,
+  GoodFirstIssues: HeartHandshake,
 };
 
 const POPULAR_LANGUAGES = [
@@ -88,6 +103,10 @@ export default function App() {
   const [platform, setPlatform] = useState(() => {
     const initial = getInitialParam('platform', 'All');
     return PLATFORMS.some((p) => p.id === initial) ? initial : 'All';
+  });
+  const [lens, setLens] = useState(() => {
+    const initial = getInitialParam('lens', 'All');
+    return LENSES.some((l) => l.id === initial) ? initial : 'All';
   });
   const [language, setLanguage] = useState(() => getInitialParam('lang', 'All'));
   const [query, setQuery] = useState(() => getInitialParam('q', ''));
@@ -134,13 +153,14 @@ export default function App() {
     const params = new URLSearchParams();
     if (timeframe !== 'daily') params.set('tab', timeframe);
     if (platform !== 'All') params.set('platform', platform);
+    if (lens !== 'All') params.set('lens', lens);
     if (language !== 'All') params.set('lang', language);
     if (query.trim()) params.set('q', query.trim());
     if (page > 1) params.set('page', String(page));
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, '', nextUrl);
-  }, [timeframe, platform, language, query, page]);
+  }, [timeframe, platform, lens, language, query, page]);
 
   // Keyboard shortcut "/" focuses search; Escape clears if focused.
   useEffect(() => {
@@ -194,24 +214,54 @@ export default function App() {
     };
   }, []);
 
-  const maybeEnrichPlatform = async (nextTimeframe, nextPlatform, nextLanguage, nextQuery) => {
+  const maybeEnrichResults = async (
+    nextTimeframe,
+    nextPlatform,
+    nextLens,
+    nextLanguage,
+    nextQuery,
+  ) => {
     const reqId = ++liveReqIdRef.current;
-    if (nextTimeframe === 'saved' || nextPlatform === 'All') {
+    if (nextTimeframe === 'saved' || (nextPlatform === 'All' && nextLens === 'All')) {
       setLiveLoading(false);
       return;
     }
 
-    // Use pre-cached dedicated platform lists if present in snapshot
-    const preCachedPlatformList = snapshot?.platforms?.[nextPlatform]?.[nextTimeframe];
-    if (Array.isArray(preCachedPlatformList) && preCachedPlatformList.length > 0 && !nextQuery.trim() && nextLanguage === 'All') {
+    const preCachedPlatformList =
+      nextPlatform !== 'All' ? snapshot?.platforms?.[nextPlatform]?.[nextTimeframe] : null;
+    const preCachedGfiList =
+      nextLens === 'GoodFirstIssues' && nextPlatform === 'All'
+        ? snapshot?.lenses?.goodFirstIssues
+        : null;
+
+    if (
+      (Array.isArray(preCachedPlatformList) &&
+        preCachedPlatformList.length > 0 &&
+        nextLens === 'All' &&
+        !nextQuery.trim() &&
+        nextLanguage === 'All') ||
+      (Array.isArray(preCachedGfiList) &&
+        preCachedGfiList.length > 0 &&
+        !nextQuery.trim() &&
+        nextLanguage === 'All')
+    ) {
       setLiveLoading(false);
       return;
     }
 
-    const list = preCachedPlatformList ?? snapshot?.repos?.[nextTimeframe] ?? [];
+    const list =
+      preCachedPlatformList ??
+      preCachedGfiList ??
+      snapshot?.repos?.[nextTimeframe] ??
+      [];
     const needle = nextQuery.trim().toLowerCase();
     const cachedMatches = list.filter((repo) => {
-      if (!preCachedPlatformList && !matchesPlatform(repo, nextPlatform)) return false;
+      if (!preCachedPlatformList && nextPlatform !== 'All' && !matchesPlatform(repo, nextPlatform)) {
+        return false;
+      }
+      if (!preCachedGfiList && nextLens !== 'All' && !matchesLens(repo, nextLens)) {
+        return false;
+      }
       if (nextLanguage !== 'All' && repo.language !== nextLanguage) return false;
       if (!needle) return true;
       return (
@@ -222,7 +272,7 @@ export default function App() {
       );
     });
 
-    if (cachedMatches.length >= 10) return;
+    if (cachedMatches.length >= 8) return;
 
     try {
       setLiveLoading(true);
@@ -230,6 +280,7 @@ export default function App() {
         timeframe: nextTimeframe,
         language: nextLanguage,
         platform: nextPlatform,
+        lens: nextLens,
         query: nextQuery,
       });
       if (liveReqIdRef.current === reqId) {
@@ -266,7 +317,7 @@ export default function App() {
     setPage(1);
     setLiveResults(null);
     setLiveError('');
-    maybeEnrichPlatform(nextTimeframe, platform, language, query);
+    maybeEnrichResults(nextTimeframe, platform, lens, language, query);
   };
 
   const handlePlatformChange = (nextPlatform) => {
@@ -274,7 +325,15 @@ export default function App() {
     setPage(1);
     setLiveResults(null);
     setLiveError('');
-    maybeEnrichPlatform(timeframe, nextPlatform, language, query);
+    maybeEnrichResults(timeframe, nextPlatform, lens, language, query);
+  };
+
+  const handleLensChange = (nextLens) => {
+    setLens(nextLens);
+    setPage(1);
+    setLiveResults(null);
+    setLiveError('');
+    maybeEnrichResults(timeframe, platform, nextLens, language, query);
   };
 
   const handleLanguageChange = (nextLanguage) => {
@@ -282,7 +341,7 @@ export default function App() {
     setPage(1);
     setLiveResults(null);
     setLiveError('');
-    maybeEnrichPlatform(timeframe, platform, nextLanguage, query);
+    maybeEnrichResults(timeframe, platform, lens, nextLanguage, query);
   };
 
   const handleTopicClick = (topic) => {
@@ -336,11 +395,25 @@ export default function App() {
     return Array.isArray(list) && list.length > 0 ? list : null;
   }, [snapshot, timeframe, platform, isSavedView]);
 
+  const activePreCachedLensList = useMemo(() => {
+    if (isSavedView || platform !== 'All' || lens !== 'GoodFirstIssues') return null;
+    const list = snapshot?.lenses?.goodFirstIssues;
+    return Array.isArray(list) && list.length > 0 ? list : null;
+  }, [snapshot, platform, lens, isSavedView]);
+
   const baseRepos = useMemo(() => {
     if (isSavedView) return savedRepos;
     if (activePreCachedPlatformList) return activePreCachedPlatformList;
+    if (activePreCachedLensList) return activePreCachedLensList;
     return snapshot?.repos?.[timeframe] ?? [];
-  }, [snapshot, timeframe, isSavedView, savedRepos, activePreCachedPlatformList]);
+  }, [
+    snapshot,
+    timeframe,
+    isSavedView,
+    savedRepos,
+    activePreCachedPlatformList,
+    activePreCachedLensList,
+  ]);
 
   const snapshotWindowRepos = useMemo(() => {
     if (isSavedView) return savedRepos;
@@ -357,6 +430,9 @@ export default function App() {
       for (const list of Object.values(winMap ?? {})) {
         for (const repo of list) ids.add(repo.id);
       }
+    }
+    for (const list of Object.values(snapshot.lenses ?? {})) {
+      for (const repo of list) ids.add(repo.id);
     }
     return ids.size;
   }, [snapshot]);
@@ -403,10 +479,29 @@ export default function App() {
     return map;
   }, [snapshot, snapshotWindowRepos, timeframe, isSavedView]);
 
+  const lensCounts = useMemo(() => {
+    const map = {};
+    for (const item of LENSES) {
+      if (item.id === 'All') {
+        map[item.id] = snapshotWindowRepos.length;
+      } else if (
+        !isSavedView &&
+        item.id === 'GoodFirstIssues' &&
+        Array.isArray(snapshot?.lenses?.goodFirstIssues)
+      ) {
+        map[item.id] = snapshot.lenses.goodFirstIssues.length;
+      } else {
+        map[item.id] = snapshotWindowRepos.filter((repo) => matchesLens(repo, item.id)).length;
+      }
+    }
+    return map;
+  }, [snapshot, snapshotWindowRepos, isSavedView]);
+
   const filteredRepos = useMemo(() => {
     const source = liveResults ?? baseRepos;
     const needle = query.trim().toLowerCase();
     const skipClientPlatformMatch = Boolean(!liveResults && activePreCachedPlatformList);
+    const skipClientLensMatch = Boolean(!liveResults && activePreCachedLensList);
 
     const filtered = source.filter((repo) => {
       if (
@@ -414,6 +509,14 @@ export default function App() {
         !skipClientPlatformMatch &&
         platform !== 'All' &&
         !matchesPlatform(repo, platform)
+      ) {
+        return false;
+      }
+      if (
+        !liveResults &&
+        !skipClientLensMatch &&
+        lens !== 'All' &&
+        !matchesLens(repo, lens)
       ) {
         return false;
       }
@@ -441,7 +544,9 @@ export default function App() {
     baseRepos,
     liveResults,
     activePreCachedPlatformList,
+    activePreCachedLensList,
     platform,
+    lens,
     language,
     query,
     sortBy,
@@ -453,7 +558,7 @@ export default function App() {
     try {
       setLiveLoading(true);
       setLiveError('');
-      const items = await searchGitHubLive({ timeframe, language, platform, query });
+      const items = await searchGitHubLive({ timeframe, language, platform, lens, query });
       if (liveReqIdRef.current === reqId) {
         setLiveResults(items);
         setPage(1);
@@ -815,6 +920,30 @@ export default function App() {
             })}
           </div>
 
+          <div className="platform-pills" aria-label="Filter by curated developer lens">
+            <span className="filter-group-label">Lens:</span>
+            {LENSES.map((item) => {
+              const Icon = LENS_ICONS[item.id];
+              const isActive = lens === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`platform-pill lens-pill ${isActive ? 'active' : ''}`}
+                  onClick={() =>
+                    handleLensChange(item.id === lens && item.id !== 'All' ? 'All' : item.id)
+                  }
+                >
+                  <Icon size={14} />
+                  <span>{item.label}</span>
+                  {item.id !== 'All' && lensCounts[item.id] > 0 && (
+                    <span className="pill-count">{lensCounts[item.id]}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="language-pills" aria-label="Quick language filters">
             <button
               type="button"
@@ -848,6 +977,7 @@ export default function App() {
                 <>
                   Showing <strong>{filteredRepos.length}</strong> live GitHub results
                   {platform !== 'All' ? ` for ${platform}` : ''}
+                  {lens !== 'All' ? ` · ${LENSES.find((l) => l.id === lens)?.label}` : ''}
                   {language !== 'All' ? ` in ${language}` : ''}
                   {query ? ` matching "${query}"` : ''} ·{' '}
                   <button
@@ -864,7 +994,8 @@ export default function App() {
               ) : (
                 <>
                   {activeWindow.subtitle}
-                  {platform !== 'All' ? ` · ${platform}` : ''} ·{' '}
+                  {platform !== 'All' ? ` · ${platform}` : ''}
+                  {lens !== 'All' ? ` · ${LENSES.find((l) => l.id === lens)?.label}` : ''} ·{' '}
                   <strong>{filteredRepos.length}</strong>{' '}
                   {filteredRepos.length === 1 ? 'repository' : 'repositories'}
                 </>
@@ -903,13 +1034,14 @@ export default function App() {
                 </button>
               </>
             )}
-            {(query || language !== 'All' || platform !== 'All') && (
+            {(query || language !== 'All' || platform !== 'All' || lens !== 'All') && (
               <button
                 type="button"
                 className="reset-filters-btn"
                 onClick={() => {
                   setQuery('');
                   setPlatform('All');
+                  setLens('All');
                   handleLanguageChange('All');
                 }}
               >
@@ -986,7 +1118,7 @@ export default function App() {
           <>
             <div
               className="repo-grid"
-              key={`${timeframe}-${platform}-${language}-${currentPage}-${sortBy}-${liveResults ? 'live' : 'snap'}`}
+              key={`${timeframe}-${platform}-${lens}-${language}-${currentPage}-${sortBy}-${liveResults ? 'live' : 'snap'}`}
             >
               {paginatedRepos.map((repo, index) => (
                 <RepoCard

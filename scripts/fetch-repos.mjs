@@ -116,9 +116,13 @@ async function loadPreviousSnapshot() {
         platforms[platformName][winKey] = buildLookupMap(list);
       }
     }
-    return { repos, platforms };
+    const lenses = {};
+    for (const [lensKey, list] of Object.entries(parsed?.lenses ?? {})) {
+      lenses[lensKey] = buildLookupMap(list);
+    }
+    return { repos, platforms, lenses };
   } catch {
-    return { repos: {}, platforms: {} };
+    return { repos: {}, platforms: {}, lenses: {} };
   }
 }
 
@@ -194,6 +198,15 @@ async function main() {
     }
   }
 
+  await sleep(paceMs);
+  const gfiQuery = `good-first-issues:>2 pushed:>=${daysAgoISO(14)} stars:>100`;
+  console.log(`Fetching Good First Issues: ${gfiQuery}`);
+  const gfiItems = await fetchSearch(gfiQuery, 50);
+  const lensesResults = {
+    goodFirstIssues: annotateWithDeltas(gfiItems, previous.lenses?.goodFirstIssues),
+  };
+  console.log(`  -> ${lensesResults.goodFirstIssues.length} repositories`);
+
   const payload = {
     generatedAt: new Date().toISOString(),
     windows: {
@@ -204,6 +217,7 @@ async function main() {
     },
     repos: results,
     platforms: platformResults,
+    lenses: lensesResults,
   };
 
   await mkdir(dirname(OUTPUT_PATH), { recursive: true });

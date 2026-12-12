@@ -10,6 +10,7 @@ import {
   Play,
   Scale,
   Star,
+  Terminal,
   X,
 } from 'lucide-react';
 import {
@@ -52,6 +53,7 @@ export function RepoDetailModal({
   const [error, setError] = useState('');
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState('');
 
   const backdropRef = useRef(null);
   const cardRef = useRef(null);
@@ -59,6 +61,7 @@ export function RepoDetailModal({
   const closingRef = useRef(false);
   const closeTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const cmdTimerRef = useRef(null);
 
   useLayoutEffect(() => {
     const card = cardRef.current;
@@ -167,6 +170,7 @@ export function RepoDetailModal({
       window.removeEventListener('keydown', handleKey);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (cmdTimerRef.current) clearTimeout(cmdTimerRef.current);
     };
   }, [handleRequestClose]);
 
@@ -181,7 +185,19 @@ export function RepoDetailModal({
     }
   };
 
+  const handleCopyInstall = async (command) => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopiedCmd(command);
+      if (cmdTimerRef.current) clearTimeout(cmdTimerRef.current);
+      cmdTimerRef.current = setTimeout(() => setCopiedCmd(''), 1600);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
   const videos = details?.videos ?? [];
+  const installCommands = details?.installCommands ?? [];
   const activeVideo = videos[activeVideoIndex] ?? null;
   const starsPerDay = Math.round(getStarsPerDay(repo));
   const releaseLabel = getReleaseBadgeLabel(repo);
@@ -350,6 +366,35 @@ export function RepoDetailModal({
               )}
             </div>
           </div>
+
+          {installCommands.length > 0 && (
+            <section className="expanded-install-section" aria-label="Quick install commands">
+              <div className="install-header">
+                <Terminal size={13} />
+                <span>Quick Install</span>
+              </div>
+              <div className="install-commands-list">
+                {installCommands.map(({ manager, command }) => {
+                  const isCopied = copiedCmd === command;
+                  return (
+                    <button
+                      key={command}
+                      type="button"
+                      className={`install-cmd-chip ${isCopied ? 'copied' : ''}`}
+                      onClick={() => handleCopyInstall(command)}
+                      title={`Copy: ${command}`}
+                    >
+                      <span className="install-manager">{manager}</span>
+                      <code className="install-code">{command}</code>
+                      <span className="install-copy-icon">
+                        {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {activeVideo && (
             <section className="expanded-video-section" aria-label="Repository demo video">

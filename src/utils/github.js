@@ -45,6 +45,29 @@ export function matchesPlatform(repo, platform) {
   return rule.pattern.test(haystack);
 }
 
+export const LENSES = [
+  { id: 'All', label: 'All Lenses', query: '' },
+  { id: 'AI', label: 'AI & Agents', query: '(ai OR llm OR agent OR mcp)' },
+  { id: 'SelfHosted', label: 'Self-Hosted', query: '(self-hosted OR homelab OR docker)' },
+  { id: 'CLI', label: 'CLI Tools', query: '(cli OR terminal OR tui)' },
+  { id: 'GoodFirstIssues', label: 'Good First Issues', query: 'good-first-issues:>2' },
+];
+
+const LENS_PATTERNS = {
+  AI: /\b(ai|llm|agent|agents|mcp|rag|openai|anthropic|ollama|langchain|gpt|claude|gemini|inference|diffusion|neural|transformer|copilot)\b/i,
+  SelfHosted: /\b(self-hosted|selfhosted|homelab|docker|docker-compose|kubernetes|k8s|local-first|privacy|nas|reverse-proxy)\b/i,
+  CLI: /\b(cli|terminal|tui|command-line|shell|zsh|fish|bash|dotfiles|console)\b/i,
+  GoodFirstIssues: /\b(good-first-issue|good-first-issues|help-wanted|hacktoberfest|contributions-welcome|beginner-friendly)\b/i,
+};
+
+export function matchesLens(repo, lens) {
+  if (!lens || lens === 'All') return true;
+  const pattern = LENS_PATTERNS[lens];
+  if (!pattern) return true;
+  const haystack = `${repo.fullName} ${repo.description} ${repo.topics.join(' ')}`;
+  return pattern.test(haystack);
+}
+
 export const LANGUAGE_COLORS = {
   TypeScript: '#3178c6',
   JavaScript: '#f1e05a',
@@ -144,7 +167,13 @@ function normalizeRepo(item) {
  * Live search fallback against GitHub's public Search API.
  * Results are cached in sessionStorage to avoid redundant requests.
  */
-export async function searchGitHubLive({ timeframe, language, platform = 'All', query = '' }) {
+export async function searchGitHubLive({
+  timeframe,
+  language,
+  platform = 'All',
+  lens = 'All',
+  query = '',
+}) {
   const parts = [];
   if (query.trim()) {
     parts.push(query.trim());
@@ -152,6 +181,10 @@ export async function searchGitHubLive({ timeframe, language, platform = 'All', 
   const platformMeta = PLATFORMS.find((p) => p.id === platform);
   if (platformMeta?.query) {
     parts.push(platformMeta.query);
+  }
+  const lensMeta = LENSES.find((l) => l.id === lens);
+  if (lensMeta?.query) {
+    parts.push(lensMeta.query);
   }
   if (language && language !== 'All') {
     parts.push(`language:"${language}"`);
@@ -162,7 +195,7 @@ export async function searchGitHubLive({ timeframe, language, platform = 'All', 
     parts.push(`created:>=${daysAgoISO(7)}`);
   } else if (timeframe === 'monthly') {
     parts.push(`created:>=${daysAgoISO(30)}`);
-  } else if (!query.trim() && !platformMeta?.query) {
+  } else if (!query.trim() && !platformMeta?.query && !lensMeta?.query) {
     parts.push('stars:>5000');
   }
 
@@ -250,11 +283,54 @@ function extractYouTubeId(url) {
   return null;
 }
 
+const INSTALL_MATCHERS = [
+  { manager: 'npm', regex: /^(npm\s+(?:install|i)|npx|pnpm\s+add|bun\s+add|yarn\s+add)\s+\S+/ },
+  { manager: 'pip', regex: /^(pip3?\s+install|pipx\s+install|uv\s+pip\s+install|uvx)\s+\S+/ },
+  { manager: 'cargo', regex: /^cargo\s+install\s+\S+/ },
+  { manager: 'go', regex: /^go\s+install\s+\S+/ },
+  { manager: 'brew', regex: /^brew\s+install\s+\S+/ },
+  { manager: 'winget', regex: /^(winget\s+install|scoop\s+install|choco\s+install)\s+\S+/ },
+  { manager: 'docker', regex: /^docker\s+(pull|run)\s+\S+/ },
+];
+
+function extractInstallCommands(root) {
+  const found = [];
+  const seen = new Set();
+  const seenManagers = new Set();
+
+  const codeNodes = root.querySelectorAll('pre, code');
+  for (const node of codeNodes) {
+    if (found.length >= 4) break;
+    const rawText = node.textContent || '';
+    const lines = rawText.split(/\r?\n/);
+
+    for (const rawLine of lines) {
+      if (found.length >= 4) break;
+      const cleaned = rawLine.replace(/^\s*[$>#]\s*/, '').trim();
+      if (!cleaned || cleaned.length > 105 || cleaned.startsWith('#')) continue;
+      if (/<[a-z_-]+>/i.test(cleaned) || cleaned.includes('example')) continue;
+      if (cleaned.includes('&&') || cleaned.includes(';')) continue;
+
+      for (const { manager, regex } of INSTALL_MATCHERS) {
+        if (regex.test(cleaned) && !seen.has(cleaned) && !seenManagers.has(manager)) {
+          seen.add(cleaned);
+          seenManagers.add(manager);
+          found.push({ manager, command: cleaned });
+          break;
+        }
+      }
+    }
+  }
+
+  return found;
+}
+
 function parseAndSanitizeReadme(rawHtml, fullName) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(rawHtml, 'text/html');
   const root = doc.querySelector('.markdown-body') ?? doc.body;
 
+  const installCommands = extractInstallCommands(root);
   const videos = [];
   const seenVideos = new Set();
   const addVideo = (item) => {
@@ -327,6 +403,7 @@ function parseAndSanitizeReadme(rawHtml, fullName) {
   return {
     readmeHtml: root.innerHTML,
     videos,
+    installCommands,
   };
 }
 
@@ -334,7 +411,7 @@ function parseAndSanitizeReadme(rawHtml, fullName) {
  * Fetch repository README (rendered HTML) + extract demo videos, with sessionStorage caching.
  */
 export async function fetchRepoDetails(fullName, signal) {
-  const cacheKey = `gh-pulse:detail:v1:${fullName}`;
+  const cacheKey = `gh-pulse:detail:v2:${fullName}`;
   const cached = sessionStorage.getItem(cacheKey);
   if (cached) {
     return JSON.parse(cached);
@@ -348,7 +425,12 @@ export async function fetchRepoDetails(fullName, signal) {
   });
 
   if (res.status === 404) {
-    const empty = { readmeHtml: '', videos: [], missingReadme: true };
+    const empty = {
+      readmeHtml: '',
+      videos: [],
+      installCommands: [],
+      missingReadme: true,
+    };
     sessionStorage.setItem(cacheKey, JSON.stringify(empty));
     return empty;
   }
