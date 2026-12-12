@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   Check,
   Copy,
+  Download,
   ExternalLink,
   GitFork,
   Globe,
@@ -15,6 +16,8 @@ import {
   formatCompactNumber,
   formatRelativeDate,
   getLanguageColor,
+  getReleaseBadgeLabel,
+  getStarsPerDay,
 } from '../utils/github';
 
 function getInvertedTransform(cardEl, originRect) {
@@ -177,6 +180,8 @@ export function RepoDetailModal({
 
   const videos = details?.videos ?? [];
   const activeVideo = videos[activeVideoIndex] ?? null;
+  const starsPerDay = Math.round(getStarsPerDay(repo));
+  const releaseLabel = getReleaseBadgeLabel(repo);
 
   return (
     <div
@@ -244,11 +249,27 @@ export function RepoDetailModal({
                 <span className="meta-item meta-muted">
                   Created {formatRelativeDate(repo.createdAt)}
                 </span>
+                {starsPerDay >= 1 && (
+                  <span className="velocity-badge">
+                    🔥 +{formatCompactNumber(starsPerDay)} ★/day
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           <div className="expanded-header-actions">
+            <a
+              className="spotlight-secondary-btn"
+              href={`${repo.htmlUrl}/releases/latest`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open latest GitHub Release downloads"
+            >
+              <Download size={14} />
+              <span>{releaseLabel || 'Releases'}</span>
+            </a>
+
             <button
               type="button"
               className={`spotlight-secondary-btn ${copied ? 'copied' : ''}`}

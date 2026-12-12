@@ -32,6 +32,7 @@ import {
   TIMEFRAMES,
   formatCompactNumber,
   getLanguageColor,
+  getStarsPerDay,
   matchesPlatform,
   searchGitHubLive,
 } from './utils/github';
@@ -359,6 +360,7 @@ export default function App() {
     });
 
     return [...filtered].sort((a, b) => {
+      if (sortBy === 'velocity') return getStarsPerDay(b) - getStarsPerDay(a);
       if (sortBy === 'forks') return b.forks - a.forks;
       if (sortBy === 'updated') {
         return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
@@ -684,6 +686,7 @@ export default function App() {
               aria-label="Sort repositories"
             >
               <option value="stars">Sort: Stars</option>
+              <option value="velocity">Sort: Fastest Rising (★/day)</option>
               <option value="forks">Sort: Forks</option>
               <option value="updated">Sort: Recently pushed</option>
             </select>

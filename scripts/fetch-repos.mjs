@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -65,7 +65,34 @@ async function fetchSearch(query, perPage = 100) {
   return (data.items ?? []).map(normalizeRepo);
 }
 
+/** Load previous snapshot ranks/stars per window to compute daily rank deltas. */
+async function loadPreviousSnapshot() {
+  try {
+    const raw = await readFile(OUTPUT_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    const byWindow = {};
+    for (const [winKey, list] of Object.entries(parsed?.repos ?? {})) {
+      const rankMap = new Map();
+      const starMap = new Map();
+      if (Array.isArray(list)) {
+        list.forEach((item, idx) => {
+          if (item?.id != null) {
+            rankMap.set(item.id, idx + 1);
+            starMap.set(item.id, item.stars ?? 0);
+          }
+        });
+      }
+      byWindow[winKey] = { rankMap, starMap };
+    }
+    return byWindow;
+  } catch {
+    return {};
+  }
+}
+
 async function main() {
+  const previousByWindow = await loadPreviousSnapshot();
+
   // Use a 2-day window for "daily" so timezone differences never yield a sparse list.
   const queries = {
     daily: `created:>=${daysAgoISO(2)} stars:>5`,
@@ -77,7 +104,26 @@ async function main() {
   const results = {};
   for (const [key, q] of Object.entries(queries)) {
     console.log(`Fetching ${key}: ${q}`);
-    results[key] = await fetchSearch(q, 100);
+    const items = await fetchSearch(q, 100);
+    const prev = previousByWindow[key];
+    results[key] = items.map((repo, idx) => {
+      if (!prev) {
+        return { ...repo, isNew: false, rankDelta: null, starDelta: null };
+      }
+      const prevRank = prev.rankMap.get(repo.id);
+      const prevStars = prev.starMap.get(repo.id);
+      if (prevRank === undefined) {
+        return { ...repo, isNew: true, rankDelta: null, starDelta: null };
+      }
+      const rankDelta = prevRank - (idx + 1);
+      const starDelta = prevStars !== undefined ? repo.stars - prevStars : null;
+      return {
+        ...repo,
+        isNew: false,
+        rankDelta,
+        starDelta: starDelta && starDelta > 0 ? starDelta : null,
+      };
+    });
     console.log(`  -> ${results[key].length} repositories`);
   }
 

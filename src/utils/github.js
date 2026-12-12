@@ -95,6 +95,20 @@ export function formatRelativeDate(isoString) {
   return `${Math.floor(months / 12)}y ago`;
 }
 
+export function getStarsPerDay(repo) {
+  if (!repo?.stars || !repo?.createdAt) return 0;
+  const createdMs = new Date(repo.createdAt).getTime();
+  if (!Number.isFinite(createdMs)) return 0;
+  const ageDays = Math.max(1, (Date.now() - createdMs) / 86_400_000);
+  return repo.stars / ageDays;
+}
+
+export function getReleaseBadgeLabel(repo) {
+  if (matchesPlatform(repo, 'Android')) return 'APK / Releases';
+  if (matchesPlatform(repo, 'Windows')) return 'EXE / Releases';
+  return null;
+}
+
 function daysAgoISO(days) {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }

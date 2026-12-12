@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Download,
   ExternalLink,
   GitFork,
   Maximize2,
@@ -12,6 +13,8 @@ import {
   formatCompactNumber,
   formatRelativeDate,
   getLanguageColor,
+  getReleaseBadgeLabel,
+  getStarsPerDay,
 } from '../utils/github';
 
 export function RepoCard({
@@ -79,6 +82,8 @@ export function RepoCard({
 
   const rankClass =
     rank === 1 ? 'rank-gold' : rank === 2 ? 'rank-silver' : rank === 3 ? 'rank-bronze' : '';
+  const starsPerDay = Math.round(getStarsPerDay(repo));
+  const releaseLabel = getReleaseBadgeLabel(repo);
 
   return (
     <article
@@ -91,6 +96,25 @@ export function RepoCard({
       <div className="repo-card-header">
         <div className="repo-identity">
           <span className={`rank-badge ${rankClass}`}>#{rank}</span>
+          {repo.isNew ? (
+            <span className="delta-badge delta-new" title="New in today's snapshot">
+              NEW
+            </span>
+          ) : repo.rankDelta > 0 ? (
+            <span
+              className="delta-badge delta-up"
+              title={`Up ${repo.rankDelta} spots since previous snapshot`}
+            >
+              ▲ +{repo.rankDelta}
+            </span>
+          ) : repo.rankDelta < 0 ? (
+            <span
+              className="delta-badge delta-down"
+              title={`Down ${Math.abs(repo.rankDelta)} spots since previous snapshot`}
+            >
+              ▼ {repo.rankDelta}
+            </span>
+          ) : null}
           {repo.owner.avatarUrl ? (
             <img
               className="owner-avatar"
@@ -182,9 +206,32 @@ export function RepoCard({
           <span className="meta-item meta-muted" title={`Created ${repo.createdAt}`}>
             {formatRelativeDate(repo.createdAt)}
           </span>
+
+          {starsPerDay >= 1 && (
+            <span
+              className="velocity-badge"
+              title={`Average star velocity: ~${starsPerDay.toLocaleString()} stars/day`}
+            >
+              🔥 +{formatCompactNumber(starsPerDay)} ★/day
+            </span>
+          )}
         </div>
 
         <div className="repo-actions">
+          {releaseLabel && (
+            <a
+              className="repo-release-btn"
+              href={`${repo.htmlUrl}/releases/latest`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={`Open latest release (${releaseLabel})`}
+              onClick={cancelHover}
+            >
+              <Download size={13} />
+              <span>{releaseLabel === 'APK / Releases' ? 'APK' : 'EXE'}</span>
+            </a>
+          )}
+
           <button
             type="button"
             className="repo-action-btn"
