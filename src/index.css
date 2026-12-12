@@ -531,6 +531,15 @@ select {
   color: var(--accent);
 }
 
+.tab-saved {
+  margin-left: auto;
+}
+
+.bookmark-filled {
+  color: var(--star);
+  fill: var(--star);
+}
+
 .search-row {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) auto auto auto;
@@ -747,6 +756,43 @@ select {
 .reset-filters-btn:hover {
   color: var(--text);
   border-color: var(--accent);
+}
+
+.results-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text);
+}
+
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.danger-btn:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.repo-action-btn.save-btn.saved {
+  color: var(--star);
+  border-color: rgba(227, 179, 65, 0.45);
+  background: rgba(227, 179, 65, 0.12);
+}
+
+.spotlight-secondary-btn.save-pill-btn.saved {
+  color: var(--star);
+  border-color: rgba(227, 179, 65, 0.5);
+  background: rgba(227, 179, 65, 0.12);
 }
 
 .link-reset {

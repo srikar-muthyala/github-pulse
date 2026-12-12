@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Check,
   Copy,
   Download,
@@ -20,6 +21,8 @@ import {
 export function RepoCard({
   repo,
   rank,
+  isSaved = false,
+  onToggleSave,
   onTopicClick,
   onLanguageClick,
   onExpand,
@@ -231,6 +234,21 @@ export function RepoCard({
               <span>{releaseLabel === 'APK / Releases' ? 'APK' : 'EXE'}</span>
             </a>
           )}
+
+          <button
+            type="button"
+            className={`repo-action-btn save-btn ${isSaved ? 'saved' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              cancelHover();
+              onToggleSave?.(repo);
+            }}
+            aria-pressed={isSaved}
+            title={isSaved ? 'Remove from saved shortlist' : 'Save to shortlist'}
+            aria-label={isSaved ? `Remove ${repo.fullName} from saved` : `Save ${repo.fullName}`}
+          >
+            <Bookmark size={14} className={isSaved ? 'bookmark-filled' : ''} />
+          </button>
 
           <button
             type="button"

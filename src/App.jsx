@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   ArrowUpRight,
+  Bookmark,
   Calendar,
   Check,
   Copy,
+  FileJson,
+  FileText,
   Flame,
   GitFork,
   Globe,
@@ -20,6 +23,7 @@ import {
   Star,
   Sun,
   Terminal,
+  Trash2,
   Trophy,
   X,
 } from 'lucide-react';
@@ -30,10 +34,14 @@ import { StarfieldBackground } from './components/StarfieldBackground';
 import {
   PLATFORMS,
   TIMEFRAMES,
+  exportSavedAsJson,
+  exportSavedAsMarkdown,
   formatCompactNumber,
   getLanguageColor,
   getStarsPerDay,
+  loadSavedRepos,
   matchesPlatform,
+  persistSavedRepos,
   searchGitHubLive,
 } from './utils/github';
 
@@ -75,7 +83,7 @@ export default function App() {
 
   const [timeframe, setTimeframe] = useState(() => {
     const initial = getInitialParam('tab', 'daily');
-    return TIMEFRAMES.some((t) => t.id === initial) ? initial : 'daily';
+    return initial === 'saved' || TIMEFRAMES.some((t) => t.id === initial) ? initial : 'daily';
   });
   const [platform, setPlatform] = useState(() => {
     const initial = getInitialParam('platform', 'All');
@@ -100,6 +108,7 @@ export default function App() {
   const [spotlightCopied, setSpotlightCopied] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [expandedState, setExpandedState] = useState(null);
+  const [savedRepos, setSavedRepos] = useState(() => loadSavedRepos());
 
   const searchInputRef = useRef(null);
   const spotlightRef = useRef(null);
@@ -187,15 +196,22 @@ export default function App() {
 
   const maybeEnrichPlatform = async (nextTimeframe, nextPlatform, nextLanguage, nextQuery) => {
     const reqId = ++liveReqIdRef.current;
-    if (nextPlatform === 'All') {
+    if (nextTimeframe === 'saved' || nextPlatform === 'All') {
       setLiveLoading(false);
       return;
     }
 
-    const list = snapshot?.repos?.[nextTimeframe] ?? [];
+    // Use pre-cached dedicated platform lists if present in snapshot
+    const preCachedPlatformList = snapshot?.platforms?.[nextPlatform]?.[nextTimeframe];
+    if (Array.isArray(preCachedPlatformList) && preCachedPlatformList.length > 0 && !nextQuery.trim() && nextLanguage === 'All') {
+      setLiveLoading(false);
+      return;
+    }
+
+    const list = preCachedPlatformList ?? snapshot?.repos?.[nextTimeframe] ?? [];
     const needle = nextQuery.trim().toLowerCase();
     const cachedMatches = list.filter((repo) => {
-      if (!matchesPlatform(repo, nextPlatform)) return false;
+      if (!preCachedPlatformList && !matchesPlatform(repo, nextPlatform)) return false;
       if (nextLanguage !== 'All' && repo.language !== nextLanguage) return false;
       if (!needle) return true;
       return (
@@ -226,6 +242,23 @@ export default function App() {
         setLiveLoading(false);
       }
     }
+  };
+
+  const handleToggleSave = (repo) => {
+    setSavedRepos((prev) => {
+      const exists = prev.some((item) => item.id === repo.id);
+      const next = exists
+        ? prev.filter((item) => item.id !== repo.id)
+        : [{ ...repo, savedAt: new Date().toISOString() }, ...prev];
+      persistSavedRepos(next);
+      return next;
+    });
+  };
+
+  const handleClearSaved = () => {
+    setSavedRepos([]);
+    persistSavedRepos([]);
+    setPage(1);
   };
 
   const handleTimeframeChange = (nextTimeframe) => {
@@ -291,13 +324,41 @@ export default function App() {
     }
   };
 
+  const isSavedView = timeframe === 'saved';
+
+  const savedIdSet = useMemo(() => {
+    return new Set(savedRepos.map((repo) => repo.id));
+  }, [savedRepos]);
+
+  const activePreCachedPlatformList = useMemo(() => {
+    if (isSavedView || platform === 'All') return null;
+    const list = snapshot?.platforms?.[platform]?.[timeframe];
+    return Array.isArray(list) && list.length > 0 ? list : null;
+  }, [snapshot, timeframe, platform, isSavedView]);
+
   const baseRepos = useMemo(() => {
+    if (isSavedView) return savedRepos;
+    if (activePreCachedPlatformList) return activePreCachedPlatformList;
     return snapshot?.repos?.[timeframe] ?? [];
-  }, [snapshot, timeframe]);
+  }, [snapshot, timeframe, isSavedView, savedRepos, activePreCachedPlatformList]);
+
+  const snapshotWindowRepos = useMemo(() => {
+    if (isSavedView) return savedRepos;
+    return snapshot?.repos?.[timeframe] ?? [];
+  }, [snapshot, timeframe, isSavedView, savedRepos]);
 
   const totalIndexedCount = useMemo(() => {
     if (!snapshot?.repos) return 0;
-    return Object.values(snapshot.repos).reduce((sum, list) => sum + list.length, 0);
+    const ids = new Set();
+    for (const list of Object.values(snapshot.repos)) {
+      for (const repo of list) ids.add(repo.id);
+    }
+    for (const winMap of Object.values(snapshot.platforms ?? {})) {
+      for (const list of Object.values(winMap ?? {})) {
+        for (const repo of list) ids.add(repo.id);
+      }
+    }
+    return ids.size;
   }, [snapshot]);
 
   const availableLanguages = useMemo(() => {
@@ -317,7 +378,7 @@ export default function App() {
 
   const topTrendingTopics = useMemo(() => {
     const counts = new Map();
-    for (const repo of baseRepos) {
+    for (const repo of snapshotWindowRepos) {
       for (const topic of repo.topics) {
         counts.set(topic, (counts.get(topic) ?? 0) + 1);
       }
@@ -326,25 +387,34 @@ export default function App() {
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, 7)
       .map(([name]) => name);
-  }, [baseRepos]);
+  }, [snapshotWindowRepos]);
 
   const platformCounts = useMemo(() => {
     const map = {};
     for (const p of PLATFORMS) {
-      map[p.id] =
-        p.id === 'All'
-          ? baseRepos.length
-          : baseRepos.filter((repo) => matchesPlatform(repo, p.id)).length;
+      if (p.id === 'All') {
+        map[p.id] = snapshotWindowRepos.length;
+      } else if (!isSavedView && Array.isArray(snapshot?.platforms?.[p.id]?.[timeframe])) {
+        map[p.id] = snapshot.platforms[p.id][timeframe].length;
+      } else {
+        map[p.id] = snapshotWindowRepos.filter((repo) => matchesPlatform(repo, p.id)).length;
+      }
     }
     return map;
-  }, [baseRepos]);
+  }, [snapshot, snapshotWindowRepos, timeframe, isSavedView]);
 
   const filteredRepos = useMemo(() => {
     const source = liveResults ?? baseRepos;
     const needle = query.trim().toLowerCase();
+    const skipClientPlatformMatch = Boolean(!liveResults && activePreCachedPlatformList);
 
     const filtered = source.filter((repo) => {
-      if (!liveResults && platform !== 'All' && !matchesPlatform(repo, platform)) {
+      if (
+        !liveResults &&
+        !skipClientPlatformMatch &&
+        platform !== 'All' &&
+        !matchesPlatform(repo, platform)
+      ) {
         return false;
       }
       if (!liveResults && language !== 'All' && repo.language !== language) {
@@ -367,7 +437,15 @@ export default function App() {
       }
       return b.stars - a.stars;
     });
-  }, [baseRepos, liveResults, platform, language, query, sortBy]);
+  }, [
+    baseRepos,
+    liveResults,
+    activePreCachedPlatformList,
+    platform,
+    language,
+    query,
+    sortBy,
+  ]);
 
   async function handleLiveSearch(e) {
     if (e) e.preventDefault();
@@ -391,7 +469,9 @@ export default function App() {
     }
   }
 
-  const activeWindow = TIMEFRAMES.find((t) => t.id === timeframe) ?? TIMEFRAMES[0];
+  const activeWindow = isSavedView
+    ? { id: 'saved', label: 'Saved Shortlist', subtitle: 'Bookmarked repositories stored locally in your browser' }
+    : (TIMEFRAMES.find((t) => t.id === timeframe) ?? TIMEFRAMES[0]);
   const updatedLabel = snapshot?.generatedAt
     ? new Date(snapshot.generatedAt).toLocaleDateString(undefined, {
         month: 'short',
@@ -399,8 +479,8 @@ export default function App() {
         year: 'numeric',
       })
     : 'Loading';
-
-  const spotlightRepo = baseRepos[0] ?? null;
+  const spotlightList = snapshot?.repos?.[isSavedView ? 'daily' : timeframe] ?? [];
+  const spotlightRepo = spotlightList[0] ?? null;
   const topLanguage = availableLanguages[0]?.count > 0 ? availableLanguages[0] : null;
   const totalPages = Math.max(1, Math.ceil(filteredRepos.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -629,6 +709,15 @@ export default function App() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              className={`tab-button tab-saved ${isSavedView ? 'active' : ''}`}
+              onClick={() => handleTimeframeChange('saved')}
+            >
+              <Bookmark size={15} className={isSavedView || savedRepos.length > 0 ? 'bookmark-filled' : ''} />
+              <span>Saved</span>
+              <span className="pill-count">{savedRepos.length}</span>
+            </button>
           </nav>
 
           <form className="search-row" onSubmit={handleLiveSearch}>
@@ -782,19 +871,52 @@ export default function App() {
               )}
             </p>
           </div>
-          {(query || language !== 'All' || platform !== 'All') && (
-            <button
-              type="button"
-              className="reset-filters-btn"
-              onClick={() => {
-                setQuery('');
-                setPlatform('All');
-                handleLanguageChange('All');
-              }}
-            >
-              Clear filters
-            </button>
-          )}
+          <div className="results-actions">
+            {isSavedView && savedRepos.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="reset-filters-btn export-btn"
+                  onClick={() => exportSavedAsMarkdown(filteredRepos)}
+                  title="Download saved shortlist as Markdown"
+                >
+                  <FileText size={14} />
+                  <span>Export .md</span>
+                </button>
+                <button
+                  type="button"
+                  className="reset-filters-btn export-btn"
+                  onClick={() => exportSavedAsJson(filteredRepos)}
+                  title="Download saved shortlist as JSON"
+                >
+                  <FileJson size={14} />
+                  <span>Export .json</span>
+                </button>
+                <button
+                  type="button"
+                  className="reset-filters-btn danger-btn"
+                  onClick={handleClearSaved}
+                  title="Clear all saved repositories"
+                >
+                  <Trash2 size={14} />
+                  <span>Clear saved</span>
+                </button>
+              </>
+            )}
+            {(query || language !== 'All' || platform !== 'All') && (
+              <button
+                type="button"
+                className="reset-filters-btn"
+                onClick={() => {
+                  setQuery('');
+                  setPlatform('All');
+                  handleLanguageChange('All');
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
         </section>
 
         {snapshotError && !liveResults && (
@@ -819,28 +941,47 @@ export default function App() {
             ))}
           </div>
         ) : filteredRepos.length === 0 ? (
-          <div className="empty-state">
-            <p>
-              No repositories matched{' '}
-              <strong>
-                {[platform !== 'All' ? platform : '', language !== 'All' ? language : '', query]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </strong>{' '}
-              in the cached {activeWindow.label.toLowerCase()} list.
-            </p>
-            <button
-              type="button"
-              className="live-search-btn"
-              onClick={handleLiveSearch}
-              disabled={liveLoading}
-            >
-              <Globe size={15} className={liveLoading ? 'spin-icon' : ''} />
-              <span>
-                {liveLoading ? 'Searching GitHub...' : 'Search all of GitHub instead'}
-              </span>
-            </button>
-          </div>
+          isSavedView && savedRepos.length === 0 ? (
+            <div className="empty-state">
+              <p>
+                No saved repositories yet. Click the <strong>Bookmark</strong> icon on any
+                card to build your shortlist.
+              </p>
+              <button
+                type="button"
+                className="live-search-btn"
+                onClick={() => handleTimeframeChange('daily')}
+              >
+                <Flame size={15} />
+                <span>Browse Today&apos;s Repos</span>
+              </button>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <p>
+                No repositories matched{' '}
+                <strong>
+                  {[platform !== 'All' ? platform : '', language !== 'All' ? language : '', query]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </strong>{' '}
+                in {isSavedView ? 'your saved shortlist' : `the cached ${activeWindow.label.toLowerCase()} list`}.
+              </p>
+              {!isSavedView && (
+                <button
+                  type="button"
+                  className="live-search-btn"
+                  onClick={handleLiveSearch}
+                  disabled={liveLoading}
+                >
+                  <Globe size={15} className={liveLoading ? 'spin-icon' : ''} />
+                  <span>
+                    {liveLoading ? 'Searching GitHub...' : 'Search all of GitHub instead'}
+                  </span>
+                </button>
+              )}
+            </div>
+          )
         ) : (
           <>
             <div
@@ -852,6 +993,8 @@ export default function App() {
                   key={repo.id}
                   repo={repo}
                   rank={startIndex + index + 1}
+                  isSaved={savedIdSet.has(repo.id)}
+                  onToggleSave={handleToggleSave}
                   onTopicClick={handleTopicClick}
                   onLanguageClick={handleLanguageChange}
                   onExpand={(repo, originRect) => setExpandedState({ repo, originRect })}
@@ -876,6 +1019,8 @@ export default function App() {
           key={expandedState.repo.id}
           repo={expandedState.repo}
           originRect={expandedState.originRect}
+          isSaved={savedIdSet.has(expandedState.repo.id)}
+          onToggleSave={handleToggleSave}
           onClose={() => setExpandedState(null)}
           onTopicClick={handleTopicClick}
           onLanguageClick={handleLanguageChange}

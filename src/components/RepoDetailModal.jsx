@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Check,
   Copy,
   Download,
@@ -40,6 +41,8 @@ function getInvertedTransform(cardEl, originRect) {
 export function RepoDetailModal({
   repo,
   originRect,
+  isSaved = false,
+  onToggleSave,
   onClose,
   onTopicClick,
   onLanguageClick,
@@ -259,6 +262,17 @@ export function RepoDetailModal({
           </div>
 
           <div className="expanded-header-actions">
+            <button
+              type="button"
+              className={`spotlight-secondary-btn save-pill-btn ${isSaved ? 'saved' : ''}`}
+              onClick={() => onToggleSave?.(repo)}
+              aria-pressed={isSaved}
+              title={isSaved ? 'Remove from saved shortlist' : 'Save to shortlist'}
+            >
+              <Bookmark size={14} className={isSaved ? 'bookmark-filled' : ''} />
+              <span>{isSaved ? 'Saved' : 'Save'}</span>
+            </button>
+
             <a
               className="spotlight-secondary-btn"
               href={`${repo.htmlUrl}/releases/latest`}

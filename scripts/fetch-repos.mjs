@@ -7,6 +7,10 @@ const OUTPUT_PATH = resolve(__dirname, '../public/data/repos.json');
 const SITEMAP_PATH = resolve(__dirname, '../public/sitemap.xml');
 const SITE_URL = 'https://ghpulse.pages.dev/';
 
+function sleep(ms) {
+  return new Promise((resolveTimer) => setTimeout(resolveTimer, ms));
+}
+
 /** Format a Date N days ago as YYYY-MM-DD (UTC). */
 function daysAgoISO(days) {
   const d = new Date(Date.now() - days * 86_400_000);
@@ -31,13 +35,16 @@ function normalizeRepo(item) {
     forks: item.forks_count ?? 0,
     openIssues: item.open_issues_count ?? 0,
     topics: Array.isArray(item.topics) ? item.topics.slice(0, 5) : [],
-    license: item.license?.spdx_id && item.license.spdx_id !== 'NOASSERTION' ? item.license.spdx_id : null,
+    license:
+      item.license?.spdx_id && item.license.spdx_id !== 'NOASSERTION'
+        ? item.license.spdx_id
+        : null,
     createdAt: item.created_at,
     updatedAt: item.pushed_at ?? item.updated_at,
   };
 }
 
-/** Query GitHub Search API for a given qualifier string. */
+/** Query GitHub Search API for a given qualifier string, retrying once if rate-limited. */
 async function fetchSearch(query, perPage = 100) {
   const url = new URL('https://api.github.com/search/repositories');
   url.searchParams.set('q', query);
@@ -55,43 +62,91 @@ async function fetchSearch(query, perPage = 100) {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
 
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await fetch(url, { headers });
+    if (res.ok) {
+      const data = await res.json();
+      return (data.items ?? []).map(normalizeRepo);
+    }
+
+    if ((res.status === 403 || res.status === 429) && attempt === 0) {
+      const resetSec = Number(res.headers.get('x-ratelimit-reset') || 0);
+      const waitMs = resetSec
+        ? Math.min(65_000, Math.max(5_000, resetSec * 1000 - Date.now() + 1500))
+        : 62_000;
+      console.log(`Rate limit hit; waiting ${Math.round(waitMs / 1000)}s before retry...`);
+      await sleep(waitMs);
+      continue;
+    }
+
     const body = await res.text();
     throw new Error(`GitHub API ${res.status} for "${query}": ${body.slice(0, 200)}`);
   }
 
-  const data = await res.json();
-  return (data.items ?? []).map(normalizeRepo);
+  return [];
 }
 
-/** Load previous snapshot ranks/stars per window to compute daily rank deltas. */
+function buildLookupMap(list) {
+  const rankMap = new Map();
+  const starMap = new Map();
+  if (Array.isArray(list)) {
+    list.forEach((item, idx) => {
+      if (item?.id != null) {
+        rankMap.set(item.id, idx + 1);
+        starMap.set(item.id, item.stars ?? 0);
+      }
+    });
+  }
+  return { rankMap, starMap };
+}
+
+/** Load previous snapshot ranks/stars per window and platform to compute rank deltas. */
 async function loadPreviousSnapshot() {
   try {
     const raw = await readFile(OUTPUT_PATH, 'utf8');
     const parsed = JSON.parse(raw);
-    const byWindow = {};
+    const repos = {};
     for (const [winKey, list] of Object.entries(parsed?.repos ?? {})) {
-      const rankMap = new Map();
-      const starMap = new Map();
-      if (Array.isArray(list)) {
-        list.forEach((item, idx) => {
-          if (item?.id != null) {
-            rankMap.set(item.id, idx + 1);
-            starMap.set(item.id, item.stars ?? 0);
-          }
-        });
-      }
-      byWindow[winKey] = { rankMap, starMap };
+      repos[winKey] = buildLookupMap(list);
     }
-    return byWindow;
+    const platforms = {};
+    for (const [platformName, winObj] of Object.entries(parsed?.platforms ?? {})) {
+      platforms[platformName] = {};
+      for (const [winKey, list] of Object.entries(winObj ?? {})) {
+        platforms[platformName][winKey] = buildLookupMap(list);
+      }
+    }
+    return { repos, platforms };
   } catch {
-    return {};
+    return { repos: {}, platforms: {} };
   }
 }
 
+function annotateWithDeltas(items, prev) {
+  return items.map((repo, idx) => {
+    if (!prev) {
+      return { ...repo, isNew: false, rankDelta: null, starDelta: null };
+    }
+    const prevRank = prev.rankMap.get(repo.id);
+    const prevStars = prev.starMap.get(repo.id);
+    if (prevRank === undefined) {
+      return { ...repo, isNew: true, rankDelta: null, starDelta: null };
+    }
+    const rankDelta = prevRank - (idx + 1);
+    const starDelta = prevStars !== undefined ? repo.stars - prevStars : null;
+    return {
+      ...repo,
+      isNew: false,
+      rankDelta,
+      starDelta: starDelta && starDelta > 0 ? starDelta : null,
+    };
+  });
+}
+
 async function main() {
-  const previousByWindow = await loadPreviousSnapshot();
+  const previous = await loadPreviousSnapshot();
+  const hasToken = Boolean(process.env.GITHUB_TOKEN);
+  const paceMs = hasToken ? 250 : 6500;
 
   // Use a 2-day window for "daily" so timezone differences never yield a sparse list.
   const queries = {
@@ -105,26 +160,38 @@ async function main() {
   for (const [key, q] of Object.entries(queries)) {
     console.log(`Fetching ${key}: ${q}`);
     const items = await fetchSearch(q, 100);
-    const prev = previousByWindow[key];
-    results[key] = items.map((repo, idx) => {
-      if (!prev) {
-        return { ...repo, isNew: false, rankDelta: null, starDelta: null };
-      }
-      const prevRank = prev.rankMap.get(repo.id);
-      const prevStars = prev.starMap.get(repo.id);
-      if (prevRank === undefined) {
-        return { ...repo, isNew: true, rankDelta: null, starDelta: null };
-      }
-      const rankDelta = prevRank - (idx + 1);
-      const starDelta = prevStars !== undefined ? repo.stars - prevStars : null;
-      return {
-        ...repo,
-        isNew: false,
-        rankDelta,
-        starDelta: starDelta && starDelta > 0 ? starDelta : null,
-      };
-    });
+    results[key] = annotateWithDeltas(items, previous.repos[key]);
     console.log(`  -> ${results[key].length} repositories`);
+  }
+
+  const platformQueries = {
+    Windows: {
+      daily: `windows created:>=${daysAgoISO(2)} stars:>2`,
+      weekly: `windows created:>=${daysAgoISO(7)} stars:>5`,
+      monthly: `windows created:>=${daysAgoISO(30)} stars:>15`,
+      allTime: 'windows stars:>5000',
+    },
+    Android: {
+      daily: `android created:>=${daysAgoISO(2)} stars:>2`,
+      weekly: `android created:>=${daysAgoISO(7)} stars:>5`,
+      monthly: `android created:>=${daysAgoISO(30)} stars:>15`,
+      allTime: 'android stars:>5000',
+    },
+  };
+
+  const platformResults = {};
+  for (const [platformName, winQueries] of Object.entries(platformQueries)) {
+    platformResults[platformName] = {};
+    for (const [winKey, q] of Object.entries(winQueries)) {
+      await sleep(paceMs);
+      console.log(`Fetching ${platformName} (${winKey}): ${q}`);
+      const items = await fetchSearch(q, 50);
+      platformResults[platformName][winKey] = annotateWithDeltas(
+        items,
+        previous.platforms?.[platformName]?.[winKey],
+      );
+      console.log(`  -> ${platformResults[platformName][winKey].length} repositories`);
+    }
   }
 
   const payload = {
@@ -136,6 +203,7 @@ async function main() {
       allTime: { label: 'Top Starred', since: null },
     },
     repos: results,
+    platforms: platformResults,
   };
 
   await mkdir(dirname(OUTPUT_PATH), { recursive: true });

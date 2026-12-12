@@ -371,3 +371,81 @@ export async function fetchRepoDetails(fullName, signal) {
   }
   return result;
 }
+
+const SAVED_STORAGE_KEY = 'gh-pulse:saved:v1';
+
+export function loadSavedRepos() {
+  try {
+    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function persistSavedRepos(repos) {
+  try {
+    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(repos));
+  } catch {
+    // Ignore localStorage quota limits
+  }
+}
+
+function triggerFileDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function exportSavedAsMarkdown(repos) {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const lines = [
+    `# GitHub Pulse — Saved Repositories (${dateStr})`,
+    '',
+    `Exported ${repos.length} ${repos.length === 1 ? 'repository' : 'repositories'}.`,
+    '',
+  ];
+
+  repos.forEach((repo, index) => {
+    const vel = Math.round(getStarsPerDay(repo));
+    const meta = [
+      `★ ${repo.stars.toLocaleString()}`,
+      vel >= 1 ? `+${formatCompactNumber(vel)} ★/day` : null,
+      repo.language && repo.language !== 'Unknown' ? repo.language : null,
+      repo.license || null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    lines.push(`## ${index + 1}. [${repo.fullName}](${repo.htmlUrl})`);
+    if (meta) lines.push(`- **Stats:** ${meta}`);
+    if (repo.description) lines.push(`- **Description:** ${repo.description}`);
+    lines.push(`- **Clone:** \`git clone ${repo.htmlUrl}.git\``);
+    lines.push(`- **Latest Release:** ${repo.htmlUrl}/releases/latest`);
+    lines.push('');
+  });
+
+  triggerFileDownload(`github-pulse-saved-${dateStr}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+}
+
+export function exportSavedAsJson(repos) {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    count: repos.length,
+    repositories: repos,
+  };
+  triggerFileDownload(
+    `github-pulse-saved-${dateStr}.json`,
+    JSON.stringify(payload, null, 2),
+    'application/json;charset=utf-8',
+  );
+}
