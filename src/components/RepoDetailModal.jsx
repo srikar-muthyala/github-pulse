@@ -7,6 +7,7 @@ import {
   ExternalLink,
   GitFork,
   Globe,
+  Languages,
   Play,
   Scale,
   Star,
@@ -21,6 +22,7 @@ import {
   getReleaseBadgeLabel,
   getStarsPerDay,
 } from '../utils/github';
+import { hasNonEnglishScript, translateRepoContent } from '../utils/translate';
 
 function getInvertedTransform(cardEl, originRect) {
   if (!cardEl || !originRect) {
@@ -54,6 +56,10 @@ export function RepoDetailModal({
   const [activeVideoIndex, setActiveVideoIndex] = useState(0);
   const [copied, setCopied] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState('');
+  const [translated, setTranslated] = useState(null);
+  const [showTranslated, setShowTranslated] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState('');
 
   const backdropRef = useRef(null);
   const cardRef = useRef(null);
@@ -62,6 +68,7 @@ export function RepoDetailModal({
   const closeTimerRef = useRef(null);
   const copyTimerRef = useRef(null);
   const cmdTimerRef = useRef(null);
+  const translateAbortRef = useRef(null);
 
   useLayoutEffect(() => {
     const card = cardRef.current;
@@ -171,6 +178,7 @@ export function RepoDetailModal({
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (cmdTimerRef.current) clearTimeout(cmdTimerRef.current);
+      if (translateAbortRef.current) translateAbortRef.current.abort();
     };
   }, [handleRequestClose]);
 
@@ -196,11 +204,63 @@ export function RepoDetailModal({
     }
   };
 
+  const handleToggleTranslate = async () => {
+    if (translating) return;
+    if (showTranslated) {
+      setShowTranslated(false);
+      return;
+    }
+    if (translated) {
+      setShowTranslated(true);
+      return;
+    }
+
+    if (translateAbortRef.current) {
+      translateAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+
+    try {
+      setTranslating(true);
+      setTranslateError('');
+      const result = await translateRepoContent({
+        fullName: repo.fullName,
+        description: repo.description,
+        readmeHtml: details?.readmeHtml ?? '',
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        setTranslated(result);
+        setShowTranslated(true);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setTranslateError(err?.message || 'Could not translate README right now.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setTranslating(false);
+      }
+    }
+  };
+
   const videos = details?.videos ?? [];
   const installCommands = details?.installCommands ?? [];
   const activeVideo = videos[activeVideoIndex] ?? null;
   const starsPerDay = Math.round(getStarsPerDay(repo));
   const releaseLabel = getReleaseBadgeLabel(repo);
+  const isLikelyNonEnglish = hasNonEnglishScript(
+    `${repo.description || ''} ${(details?.readmeHtml || '').slice(0, 1200)}`,
+  );
+  const displayedDescription =
+    showTranslated && translated?.description
+      ? translated.description
+      : repo.description || 'No description provided.';
+  const displayedReadmeHtml =
+    showTranslated && translated?.readmeHtml
+      ? translated.readmeHtml
+      : details?.readmeHtml || '';
 
   return (
     <div
@@ -280,6 +340,27 @@ export function RepoDetailModal({
           <div className="expanded-header-actions">
             <button
               type="button"
+              className={`spotlight-secondary-btn translate-btn ${showTranslated ? 'active' : ''} ${isLikelyNonEnglish && !showTranslated ? 'suggested' : ''}`}
+              onClick={handleToggleTranslate}
+              disabled={loading || translating}
+              title={
+                showTranslated
+                  ? 'Switch back to original language'
+                  : 'Translate description and README to English'
+              }
+            >
+              <Languages size={14} className={translating ? 'spin-icon' : ''} />
+              <span>
+                {translating
+                  ? 'Translating...'
+                  : showTranslated
+                    ? 'Original'
+                    : 'Translate'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               className={`spotlight-secondary-btn save-pill-btn ${isSaved ? 'saved' : ''}`}
               onClick={() => onToggleSave?.(repo)}
               aria-pressed={isSaved}
@@ -333,9 +414,7 @@ export function RepoDetailModal({
 
         <div className="expanded-scroll-body">
           <div className="expanded-summary-block">
-            <p className="expanded-description">
-              {repo.description || 'No description provided.'}
-            </p>
+            <p className="expanded-description">{displayedDescription}</p>
 
             <div className="expanded-sub-links">
               {repo.homepage && /^https?:\/\//i.test(repo.homepage) && (
@@ -445,7 +524,40 @@ export function RepoDetailModal({
           )}
 
           <section className="expanded-readme-section">
-            <div className="readme-section-header">README Preview</div>
+            <div className="readme-section-header">
+              <span>
+                {showTranslated
+                  ? `README Preview (Translated${translated?.detectedLang ? ` from ${translated.detectedLang.toUpperCase()}` : ' to English'})`
+                  : 'README Preview'}
+              </span>
+              <button
+                type="button"
+                className={`readme-translate-inline ${showTranslated ? 'active' : ''}`}
+                onClick={handleToggleTranslate}
+                disabled={loading || translating}
+              >
+                <Languages size={12} />
+                <span>
+                  {translating
+                    ? 'Translating...'
+                    : showTranslated
+                      ? 'Show Original'
+                      : 'Translate to English'}
+                </span>
+              </button>
+            </div>
+            {translateError && (
+              <div className="translate-error-bar">
+                <span>{translateError}</span>
+                <a
+                  href={`https://translate.google.com/translate?sl=auto&tl=en&u=${encodeURIComponent(repo.htmlUrl)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open in Google Translate ↗
+                </a>
+              </div>
+            )}
             {loading ? (
               <div className="readme-skeleton">
                 <div className="skeleton-line w-60" />
@@ -455,7 +567,7 @@ export function RepoDetailModal({
               </div>
             ) : error ? (
               <div className="readme-fallback">{error}</div>
-            ) : details?.missingReadme || !details?.readmeHtml ? (
+            ) : details?.missingReadme || !displayedReadmeHtml ? (
               <div className="readme-fallback">
                 No README found for this repository.
               </div>
@@ -463,7 +575,7 @@ export function RepoDetailModal({
               <div
                 className="readme-body"
                 // Sanitized in parseAndSanitizeReadme() in src/utils/github.js
-                dangerouslySetInnerHTML={{ __html: details.readmeHtml }}
+                dangerouslySetInnerHTML={{ __html: displayedReadmeHtml }}
               />
             )}
           </section>
