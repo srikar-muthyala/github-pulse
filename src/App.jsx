@@ -32,6 +32,7 @@ import {
   Trophy,
   X,
 } from 'lucide-react';
+import { OwnerAvatar } from './components/OwnerAvatar';
 import { Pagination } from './components/Pagination';
 import { RepoCard } from './components/RepoCard';
 import { RepoDetailModal } from './components/RepoDetailModal';
@@ -715,13 +716,11 @@ export default function App() {
               </div>
 
               <div className="spotlight-owner-row">
-                {spotlightRepo.owner.avatarUrl ? (
-                  <img
-                    className="spotlight-avatar"
-                    src={spotlightRepo.owner.avatarUrl}
-                    alt={`${spotlightRepo.owner.login} avatar`}
-                  />
-                ) : null}
+                <OwnerAvatar
+                  className="spotlight-avatar"
+                  avatarUrl={spotlightRepo.owner.avatarUrl}
+                  login={spotlightRepo.owner.login}
+                />
                 <a
                   className="spotlight-title"
                   href={spotlightRepo.htmlUrl}

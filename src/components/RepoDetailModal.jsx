@@ -14,6 +14,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
+import { OwnerAvatar } from './OwnerAvatar';
 import {
   fetchRepoDetails,
   formatCompactNumber,
@@ -278,13 +279,11 @@ export function RepoDetailModal({
       >
         <header className="expanded-header">
           <div className="expanded-title-group">
-            {repo.owner.avatarUrl ? (
-              <img
-                className="expanded-avatar"
-                src={repo.owner.avatarUrl}
-                alt={`${repo.owner.login} avatar`}
-              />
-            ) : null}
+            <OwnerAvatar
+              className="expanded-avatar"
+              avatarUrl={repo.owner.avatarUrl}
+              login={repo.owner.login}
+            />
             <div className="expanded-title-meta">
               <a
                 className="expanded-repo-title"

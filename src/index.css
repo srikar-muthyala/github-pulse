@@ -1393,6 +1393,27 @@ select {
   flex-shrink: 0;
 }
 
+.avatar-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  background: var(--surface-elevated, rgba(88, 166, 255, 0.14));
+  border: 1px solid var(--border);
+  user-select: none;
+}
+
+.expanded-avatar.avatar-fallback {
+  font-size: 0.9rem;
+}
+
+.spotlight-avatar.avatar-fallback {
+  font-size: 0.78rem;
+}
+
 .expanded-title-meta {
   min-width: 0;
 }

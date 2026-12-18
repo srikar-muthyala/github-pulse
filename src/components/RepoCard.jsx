@@ -10,6 +10,7 @@ import {
   Scale,
   Star,
 } from 'lucide-react';
+import { OwnerAvatar } from './OwnerAvatar';
 import {
   formatCompactNumber,
   formatRelativeDate,
@@ -118,14 +119,12 @@ export function RepoCard({
               ▼ {repo.rankDelta}
             </span>
           ) : null}
-          {repo.owner.avatarUrl ? (
-            <img
-              className="owner-avatar"
-              src={repo.owner.avatarUrl}
-              alt={`${repo.owner.login} avatar`}
-              loading="lazy"
-            />
-          ) : null}
+          <OwnerAvatar
+            className="owner-avatar"
+            avatarUrl={repo.owner.avatarUrl}
+            login={repo.owner.login}
+            loading="lazy"
+          />
           <a
             className="repo-title"
             href={repo.htmlUrl}

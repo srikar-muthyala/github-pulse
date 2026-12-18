@@ -407,23 +407,7 @@ function parseAndSanitizeReadme(rawHtml, fullName) {
   };
 }
 
-/**
- * Fetch repository README (rendered HTML) + extract demo videos, with sessionStorage caching.
- */
-export async function fetchRepoDetails(fullName, signal) {
-  const cacheKey = `gh-pulse:detail:v2:${fullName}`;
-  const cached = sessionStorage.getItem(cacheKey);
-  if (cached) {
-    return JSON.parse(cached);
-  }
-
-  const res = await fetch(`https://api.github.com/repos/${fullName}/readme`, {
-    signal,
-    headers: {
-      Accept: 'application/vnd.github.html+json',
-    },
-  });
-
+async function finalizeReadmeResponse(res, fullName, cacheKey) {
   if (res.status === 404) {
     const empty = {
       readmeHtml: '',
@@ -452,6 +436,49 @@ export async function fetchRepoDetails(fullName, signal) {
     // Ignore sessionStorage quota limits
   }
   return result;
+}
+
+/**
+ * Fetch repository README (rendered HTML) + extract demo videos, with sessionStorage caching
+ * and Cloudflare Pages edge proxy fallback when direct api.github.com access is blocked or limited.
+ */
+export async function fetchRepoDetails(fullName, signal) {
+  const cacheKey = `gh-pulse:detail:v2:${fullName}`;
+  const cached = sessionStorage.getItem(cacheKey);
+  if (cached) {
+    return JSON.parse(cached);
+  }
+
+  let directErr = null;
+  try {
+    const directRes = await fetch(`https://api.github.com/repos/${fullName}/readme`, {
+      signal,
+      headers: {
+        Accept: 'application/vnd.github.html+json',
+      },
+    });
+    if (directRes.ok || directRes.status === 404) {
+      return await finalizeReadmeResponse(directRes, fullName, cacheKey);
+    }
+    directErr = new Error(
+      directRes.status === 403 || directRes.status === 429
+        ? 'GitHub README rate limit reached. Open on GitHub to view full README.'
+        : `Could not load README (${directRes.status}).`,
+    );
+  } catch (err) {
+    if (err?.name === 'AbortError' || signal?.aborted) {
+      throw err;
+    }
+    directErr = err;
+  }
+
+  const proxyRes = await fetch(`./api/readme?repo=${encodeURIComponent(fullName)}`, {
+    signal,
+  });
+  if (proxyRes.headers.get('x-ghpulse-readme') !== '1') {
+    throw directErr || new Error('Could not load README preview.');
+  }
+  return finalizeReadmeResponse(proxyRes, fullName, cacheKey);
 }
 
 const SAVED_STORAGE_KEY = 'gh-pulse:saved:v1';
